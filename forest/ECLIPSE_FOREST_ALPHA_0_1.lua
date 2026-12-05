@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.23.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.24.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.23.0-ALPHA"
+local VERSION = "0.24.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,7 +13,7 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
-local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
+local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,fuelFarm=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
 state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.cfg.optimize=false;state.cfg.rarityESP=false;state.cfg.recover=true;state.cfg.eatAt=45;state.cfg.healAt=45;state.cfg.fireAt=30
 state.survival={busy=false,eaten=0,healed=0,fueled=0,cooked=0,cookDelivered=0,fuelDelivered=0,status="ожидание",hunger=-1,health=-1,fire=-1,errors=0}
@@ -196,6 +196,7 @@ end)
 toggle(farm,"chop","Автофарм деревьев")
 toggle(farm,"scrapFarm","Автофарм металла")
 toggle(farm,"foodFarm","Автофарм еды")
+toggle(farm,"fuelFarm","Автофарм топлива")
 toggle(farm,"pickup","Автофарм всех ресурсов")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
@@ -245,6 +246,7 @@ local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",funct
 bringButton.BackgroundColor3=C.accent
 local farmStatus=statusRow(farm,"Мешок: —")
 local farmCount=statusRow(farm,"Металл: 0 • Еда: 0")
+state.fuelLabel=statusRow(farm,"Топливо собрано: 0")
 local woodLabel=statusRow(farm,"Брёвна: 0 • Деревья: 0")
 local treeStatus=statusRow(farm,"Рубка: выключена")
 local unloadLabel=statusRow(farm,"Разгрузка: выключена")
@@ -408,7 +410,7 @@ local function itemKind(o)
  local n=o.Name:lower()
  local function positive(key) local v=o:GetAttribute(key);return v==true or (type(v)=="number" and v>0) end
  if n=="log" or n=="wood" or n=="chair" then return "Wood" end
- if positive("BurnFuel") or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" then return "Fuel" end
+ if positive("BurnFuel") or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" or n=="gas canister" then return "Fuel" end
  if scrapNames[n] or positive("ScrapValue") or positive("Scrap") or contains(n,"scrap") or contains(n,"junk") or contains(n,"broken") or n=="bolt" or n=="sheet metal" or n=="tyre" or n=="old radio" or n=="old car engine" or n=="washing machine" then return "Scrap" end
  if positive("Food") or positive("HungerRestore") or contains(n,"berry") or contains(n,"berries") or contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"cake") or contains(n,"sandwich") or contains(n,"stew") or contains(n,"fish") or n=="apple" or n=="carrot" or n=="chilli" or n=="chili" or n=="pumpkin" or n=="corn" then return "Food" end
  if contains(n,"gem") or contains(n,"pelt") or contains(n,"diamond") or contains(n,"ammo") or contains(n,"bandage") or contains(n,"medkit") or contains(n,"coin") or classify(o)=="rare" then return "Rare" end
@@ -447,7 +449,7 @@ local queueAt=0
 local queueOrigin=nil
 local queueIndex=1
 local metalStats={batchSize=3,maxBatchSize=6,batches=0,lastMs=0,lastConfirmed=0,queue=0}
-local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.scrapFarm end
+local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.scrapFarm or state.cfg.fuelFarm end
 local function extraFood(o)
  for _,key in ipairs({"Food","HungerRestore","Hunger","FoodValue","HungerValue","Edible","IsFood","Nutrition","RestoreHunger"}) do
   local v=o:GetAttribute(key);if v==true or (type(v)=="number" and v>0) then return true end
@@ -459,10 +461,10 @@ end
 local function eligibleKind(o,k)
  local n=o.Name:lower()
  if contains(n,"bush") or contains(n,"shrub") or contains(n,"plant") or contains(n,"chest") or contains(n,"lost child") then return false end
- return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or ((state.cfg.foodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
+ return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or (state.cfg.fuelFarm and k=="Fuel") or ((state.cfg.foodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
 end
 local queueMode=""
-local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm) end
+local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm)..tostring(state.cfg.fuelFarm) end
 local function rebuildMetalQueue(items,r)
  metalQueue={};queueFolder=items;queueAt=os.clock();queueOrigin=r.Position;queueIndex=1;queueMode=modeSignature()
  local objects={};local folders={items};local folderIndex=1
@@ -950,7 +952,7 @@ bringAction=function(destination)
  if bring.active then bring.cancel=true;bring.status="остановка";return end
  if state.navBusy or state.survival.busy or (state.chestNav and state.chestNav.busy) then notify("Другое действие ещё выполняется",C.muted);return end
  if destination=="camp" and (not state.findCamp or not state.findCamp()) then notify("Костёр не найден",C.red);return end
- state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil
+ state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.fuelFarm=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
  bring.active=true;bring.cancel=false;bring.stream=nil;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
@@ -1546,9 +1548,9 @@ end
 -- Settings persistence: disk when available, otherwise current executor session.
 do
  local file="ECLIPSE_FOREST_settings.json"
- local bools={"chest","rare","resource","food","other","enemy","child","tree","lowLag","rarityESP","optimize","wideStream","recover","pickup","chop","foodFarm","scrapFarm","autoEat","autoHeal","autoFire","autoCook"}
+ local bools={"chest","rare","resource","food","other","enemy","child","tree","lowLag","rarityESP","optimize","wideStream","recover","pickup","chop","foodFarm","scrapFarm","fuelFarm","autoEat","autoHeal","autoFire","autoCook"}
  local allowed={All=true,Wood=true,Food=true,Fuel=true,Scrap=true,Rare=true,Other=true}
- local automation={pickup=true,chop=true,foodFarm=true,scrapFarm=true,autoEat=true,autoHeal=true,autoFire=true,autoCook=true}
+ local automation={pickup=true,chop=true,foodFarm=true,scrapFarm=true,fuelFarm=true,autoEat=true,autoHeal=true,autoFire=true,autoCook=true}
  local function snapshot()
   local out={schema=1,bringRadius=state.cfg.bringRadius,bringFilters={}}
   for _,k in ipairs(bools) do out[k]=state.cfg[k]==true end
@@ -1590,7 +1592,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=23,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=24,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1613,7 +1615,7 @@ row(diag,"ЗАГРУЗИТЬ НАСТРОЙКИ",function() state.loadSettings(t
 state.perfLabel=statusRow(diag,"FPS: — • средний: —")
 state.rateLabel=statusRow(diag,"Сбор/мин: — • восстановления: 0")
 state.survivalStats=statusRow(diag,"Еда: 0 • Лечение: 0 • Огонь: 0 • Готовка: 0")
-row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.navCancel=true;manualUnload=false;unloadBag=nil;bring.cancel=true;if state.chestNav then state.chestNav.cancel=true end;notify("Автоматизация остановлена",C.green) end)
+row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.fuelFarm=false;state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.navCancel=true;manualUnload=false;unloadBag=nil;bring.cancel=true;if state.chestNav then state.chestNav.cancel=true end;notify("Автоматизация остановлена",C.green) end)
 local lastLog=statusRow(diag,"Последнее событие: —")
 local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,392),UDim2.fromOffset(305,23),C.muted)
 local drag,origin,initial
@@ -1684,6 +1686,7 @@ loop("hud",1,function()
  bringProgress.Text=string.format("Новых: %d • Найдено: %d",bring.observed,bring.discovered or 0)
  farmStatus.Text="Мешок: "..(farmActive() and lootStatus or "фарм выключен")
  farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." • Еда: "..counts.foodCollected
+ state.fuelLabel.Text="Топливо собрано: "..(counts.byCategory.Fuel or 0)
  woodLabel.Text="Брёвна: "..counts.woodCollected.." • Деревья: "..counts.treesFelled
  treeStatus.Text="Рубка: "..(state.cfg.chop and chopStatus or "выключена")
  speedLabel.Text=string.format("Пакет: %d • %d мс • цель: %d",metalStats.lastConfirmed,metalStats.lastMs,metalStats.batchSize)
