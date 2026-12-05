@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.21.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.22.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.21.0-ALPHA"
+local VERSION = "0.22.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,8 +13,9 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
-local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,anyFoodFarm=false,scrapFarm=false,autoUnload=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
+local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
+state.stop=function() state.alive=false;for _,connection in ipairs(state.conns) do pcall(function() connection:Disconnect() end) end;if state.gui then pcall(function() state.gui:Destroy() end) end end
 local C = {base=Color3.fromRGB(17,20,31),panel=Color3.fromRGB(28,34,49),ink=Color3.fromRGB(232,239,252),muted=Color3.fromRGB(150,163,190),accent=Color3.fromRGB(106,118,255),green=Color3.fromRGB(73,211,158),red=Color3.fromRGB(255,102,113)}
 local cats = {chest=Color3.fromRGB(250,190,64),resource=Color3.fromRGB(105,210,244),food=Color3.fromRGB(126,227,107),enemy=C.red,child=Color3.fromRGB(236,125,245),tree=Color3.fromRGB(92,181,115),rare=Color3.fromRGB(180,141,255),other=Color3.fromRGB(220,220,220)}
 local names = {
@@ -24,6 +25,19 @@ local names = {
  rare={"diamond","cultist gem","good sack","good axe","rifle","revolver","medkit","bandage","riot shield","strong axe","tactical shotgun"}
 }
 local function contains(s,t) return string.find(s,t,1,true) ~= nil end
+local itemContainerNames={items=true,droppeditems=true,worlditems=true,looseitems=true,spawneditems=true,lootitems=true,grounditems=true,physicalitems=true,interactableitems=true,pickupitems=true,collectibleitems=true}
+local function itemContainer(o)
+ return o and o:IsA("Folder") and itemContainerNames[o.Name:lower():gsub("[%s_%-]","")]==true
+end
+local function inItemFolder(o,items)
+ local p=o.Parent
+ while p and p~=workspace do
+  if p==items or itemContainer(p) then return true end
+  if not p:IsA("Folder") then return false end
+  p=p.Parent
+ end
+ return false
+end
 local function classify(obj)
  if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return nil end
  if obj:IsA("Model") and Players:GetPlayerFromCharacter(obj) then return nil end
@@ -35,7 +49,7 @@ local function classify(obj)
   for _,v in ipairs(names[cat]) do if n==v then return cat end end
  end
  local items=workspace:FindFirstChild("Items")
- if items and obj.Parent==items then
+ if inItemFolder(obj,items) then
   if obj:GetAttribute("Food") or obj:GetAttribute("HungerRestore") or contains(n,"berry") or contains(n,"berries") or contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"stew") or contains(n,"fish") or contains(n,"cake") or contains(n,"sandwich") or n=="pumpkin" or n=="corn" then return "food" end
   if contains(n,"gem") or contains(n,"diamond") or contains(n,"ammo") or contains(n,"pelt") or contains(n,"sack") or contains(n,"axe") or contains(n,"medkit") or contains(n,"bandage") or contains(n,"rifle") then return "rare" end
   if obj:GetAttribute("BurnFuel") or obj:GetAttribute("ScrapValue") or obj:GetAttribute("Scrap") or contains(n,"log") or contains(n,"scrap") or contains(n,"broken") or contains(n,"fuel") or contains(n,"wood") or n=="chair" then return "resource" end
@@ -76,7 +90,7 @@ local function guard(name,fn)
  local ms=math.floor((os.clock()-t)*1000+.5);m.total_ms=m.total_ms+ms;m.max_ms=math.max(m.max_ms,ms)
  if not ok then
   m.errors=m.errors+1;state.errors=state.errors+1;event("ERROR",name..": "..res)
-  if notify and os.clock()-state.lastNotice>2 then state.lastNotice=os.clock();notify("Ошибка: "..name,C.red) end
+  if state.alive and notify and os.clock()-state.lastNotice>2 then state.lastNotice=os.clock();notify("Ошибка: "..name,C.red) end
  elseif res==false then m.skipped=m.skipped+1
  else m.ok=m.ok+1 end
  return ok,res
@@ -88,12 +102,13 @@ local parent=player:WaitForChild("PlayerGui")
 if type(gethui)=="function" then local ok,p=pcall(gethui);if ok and p then parent=p end end
 local oldGui=parent:FindFirstChild("EclipseForest");if oldGui then oldGui:Destroy() end
 local gui=new("ScreenGui",parent,{Name="EclipseForest",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=80})
-local panel=new("Frame",gui,{BackgroundColor3=C.base,BorderSizePixel=0,Size=UDim2.fromOffset(330,420),Position=UDim2.new(.5,-165,.5,-210),ClipsDescendants=true});round(panel,14)
+state.gui=gui
+local panel=new("Frame",gui,{BackgroundColor3=C.base,BorderSizePixel=0,Size=UDim2.fromOffset(330,420),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),ClipsDescendants=true});round(panel,14)
 new("UIStroke",panel,{Color=C.accent,Transparency=.55,Thickness=1})
 local scale=new("UIScale",panel,{Scale=1})
 local function fit()
  local cam=workspace.CurrentCamera
- if cam then local v=cam.ViewportSize;scale.Scale=math.min(1,math.max(.55,math.min((v.X-20)/330,(v.Y-20)/420))) end
+ if cam then local v=cam.ViewportSize;scale.Scale=math.min(1,math.max(.25,math.min((v.X-20)/330,(v.Y-20)/420))) end
 end
 fit()
 local function label(p,text,size,pos,sz,col)
@@ -101,7 +116,7 @@ local function label(p,text,size,pos,sz,col)
 end
 local function button(p,text,pos,sz,cb)
  local b=new("TextButton",p,{BackgroundColor3=C.panel,BorderSizePixel=0,Text=text,TextColor3=C.ink,TextSize=12,Font=Enum.Font.GothamMedium,Position=pos,Size=sz,AutoButtonColor=true});round(b,8)
- connect(b.Activated,function() guard("ui:"..text,cb) end);return b
+ connect(b.Activated,function() if state.alive then guard("ui:"..text,cb) end end);return b
 end
 local title=label(panel,"ECLIPSE / FOREST",18,UDim2.fromOffset(12,5),UDim2.fromOffset(230,27))
 label(panel,"99 NIGHTS  •  "..VERSION,10,UDim2.fromOffset(13,32),UDim2.fromOffset(230,15),C.muted)
@@ -112,14 +127,15 @@ local bar=new("Frame",panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(
 local content=new("Frame",panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(10,108),Size=UDim2.fromOffset(310,272)})
 local pages,tabButtons={},{}
 local function tab(name,x)
- local page=new("ScrollingFrame",content,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollingEnabled=true,ScrollBarThickness=5,Visible=false})
+ local page=new("ScrollingFrame",content,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollingEnabled=true,Active=true,ClipsDescendants=true,ScrollBarThickness=5,Visible=false})
  local layout=new("UIListLayout",page,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
  local function updateCanvas()
+  if not state.alive or not page.Parent then return end
   local h=0;local count=0
   for _,child in ipairs(page:GetChildren()) do
    if child:IsA("GuiObject") and child.Visible then h=h+child.Size.Y.Offset+child.Size.Y.Scale*page.AbsoluteSize.Y;count=count+1 end
   end
-  page.CanvasSize=UDim2.fromOffset(0,math.max(layout.AbsoluteContentSize.Y,h+math.max(0,count-1)*5)+12)
+  page.CanvasSize=UDim2.fromOffset(0,h+math.max(0,count-1)*5+12)
  end
  connect(page.ChildAdded,function() task.defer(updateCanvas) end)
  connect(page.ChildRemoved,function() task.defer(updateCanvas) end)
@@ -184,7 +200,7 @@ state.cfg.bringFilters={All=true}
 state.cfg.bringRadius=0 -- 0 = all loaded map items, no distance cutoff
 statusRow(bringPage,"Категории • листай вправо")
 order=order+1
-local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
+local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.X,ScrollingEnabled=true,Active=true,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
 new("UIListLayout",chips,{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)})
 local chipButtons={}
 local function paintChips()
@@ -204,6 +220,7 @@ for i,m in ipairs(bringModes) do
  end)
  b.LayoutOrder=i;chipButtons[key]=b
 end
+do local width=0;for _,mode in ipairs(bringModes) do width=width+mode.w+5 end;chips.CanvasSize=UDim2.fromOffset(width,0) end
 paintChips()
 local bringRadiusButton
 bringRadiusButton=row(bringPage,"Радиус: ВСЯ КАРТА",function()
@@ -223,8 +240,8 @@ local speedLabel=statusRow(farm,"Скорость: —")
 statusRow(farm,"Радиус фарма: 1200 studs")
 local bringLabel=statusRow(bringPage,"Притягивание: ожидание")
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
-toggle(bringPage,"wideStream","Подгрузка дальних зон")
 state.cfg.wideStream=true
+toggle(bringPage,"wideStream","Подгрузка дальних зон")
 statusRow(bringPage,"Без кустов • без мешка")
 state.chestLabel=statusRow(bringPage,"Посещено сундуков: 0")
 state.chestButton=row(bringPage,"ТП К БЛИЖАЙШЕМУ СУНДУКУ",function()
@@ -235,9 +252,12 @@ state.chestButton.BackgroundColor3=C.accent
 state.cfg.foodRadius=1200;state.cfg.scrapRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
 local function register(obj)
  local items=workspace:FindFirstChild("Items")
- if items and obj:IsDescendantOf(items) then
-  while obj.Parent and obj.Parent~=items do obj=obj.Parent end
+ if obj:IsA("Folder") then return end
+ local candidate=obj;local p=obj.Parent
+ while p and p~=workspace and not p:IsA("Folder") do
+  if p:IsA("Model") or p:IsA("Tool") then candidate=p end;p=p.Parent
  end
+ if inItemFolder(candidate,items) then obj=candidate end
  local cat=classify(obj)
  if not cat then return end
  if obj:IsA("BasePart") and obj.Parent and obj.Parent:IsA("Model") and classify(obj.Parent) then return end
@@ -249,13 +269,18 @@ end
 local function rescan()
  if state.busy then return false end
  state.busy=true
- local objects=workspace:GetDescendants()
- for i,obj in ipairs(objects) do
-  if not state.alive then state.busy=false;return false end
-  if obj.Parent then register(obj) end
-  if i%400==0 then task.wait() end
- end
- state.scanCount=state.scanCount+1;state.busy=false;event("scan","objects="..#objects);return true
+ local ok,result=xpcall(function()
+  local objects=workspace:GetDescendants()
+  for i,obj in ipairs(objects) do
+   if not state.alive then return false end
+   if obj:IsDescendantOf(workspace) then register(obj) end
+   if i%400==0 then task.wait() end
+  end
+  state.scanCount=state.scanCount+1;event("scan","objects="..#objects);return true
+ end,function(e) return tostring(e) end)
+ state.busy=false
+ if not ok then error(result) end
+ return result
 end
 local function nearest(cat,limit)
  local r=root();if not r then return nil end
@@ -268,6 +293,7 @@ end
 local toast=label(gui,"",12,UDim2.new(1,-260,0,12),UDim2.fromOffset(248,31),C.ink);toast.BackgroundTransparency=.12;toast.BackgroundColor3=C.panel;toast.Visible=false;round(toast,8)
 local toastId=0
 notify=function(msg,col)
+ if not state.alive or not toast.Parent then return end
  toastId=toastId+1;local id=toastId;toast.Text="  "..msg;toast.TextColor3=col or C.ink;toast.Visible=true
  task.delay(3,function() if state.alive and id==toastId then toast.Visible=false end end)
 end
@@ -312,7 +338,7 @@ local function draw()
  for o in pairs(state.marks) do if not keep[o] then unmark(o) end end
  for i=1,visible do
   local v=candidates[i]
-  mark(v.o,v.k,v.p,v.d,i<=hLimit and (v.o:IsA("Model") or v.o:IsA("BasePart")))
+  if v.o:IsDescendantOf(workspace) and v.p:IsDescendantOf(workspace) then mark(v.o,v.k,v.p,v.d,i<=hLimit and (v.o:IsA("Model") or v.o:IsA("BasePart"))) end
   if i%48==0 then task.wait();if not state.alive then return false end end
  end
  espInfo.candidates=#candidates;espInfo.labels=visible;espInfo.highlights=math.min(hLimit,visible);espInfo.limit=limit
@@ -351,10 +377,11 @@ end
 local scrapNames={["bolt"]=true,["sheet metal"]=true,["metal sheet"]=true,["tire"]=true,["tyre"]=true,["metal chair"]=true,["old radio"]=true,["old car engine"]=true,["washing machine"]=true,["gears"]=true,["ufo junk"]=true,["ufo component"]=true,["ufo scrap"]=true,["cultist experiment"]=true,["cultist prototype"]=true,["broken microwave"]=true,["broken fan"]=true}
 local function itemKind(o)
  local n=o.Name:lower()
+ local function positive(key) local v=o:GetAttribute(key);return v==true or (type(v)=="number" and v>0) end
  if n=="log" or n=="wood" or n=="chair" then return "Wood" end
- if o:GetAttribute("BurnFuel") or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" then return "Fuel" end
- if scrapNames[n] or o:GetAttribute("ScrapValue") or o:GetAttribute("Scrap") or contains(n,"scrap") or contains(n,"junk") or contains(n,"broken") or n=="bolt" or n=="sheet metal" or n=="tyre" or n=="old radio" or n=="old car engine" or n=="washing machine" then return "Scrap" end
- if o:GetAttribute("Food") or o:GetAttribute("HungerRestore") or contains(n,"berry") or contains(n,"berries") or contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"cake") or contains(n,"sandwich") or contains(n,"stew") or contains(n,"fish") or n=="apple" or n=="carrot" or n=="chilli" or n=="chili" or n=="pumpkin" or n=="corn" then return "Food" end
+ if positive("BurnFuel") or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" then return "Fuel" end
+ if scrapNames[n] or positive("ScrapValue") or positive("Scrap") or contains(n,"scrap") or contains(n,"junk") or contains(n,"broken") or n=="bolt" or n=="sheet metal" or n=="tyre" or n=="old radio" or n=="old car engine" or n=="washing machine" then return "Scrap" end
+ if positive("Food") or positive("HungerRestore") or contains(n,"berry") or contains(n,"berries") or contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"cake") or contains(n,"sandwich") or contains(n,"stew") or contains(n,"fish") or n=="apple" or n=="carrot" or n=="chilli" or n=="chili" or n=="pumpkin" or n=="corn" then return "Food" end
  if contains(n,"gem") or contains(n,"pelt") or contains(n,"diamond") or contains(n,"ammo") or contains(n,"bandage") or contains(n,"medkit") or contains(n,"coin") or classify(o)=="rare" then return "Rare" end
  return "Other"
 end
@@ -391,7 +418,7 @@ local queueAt=0
 local queueOrigin=nil
 local queueIndex=1
 local metalStats={batchSize=3,maxBatchSize=6,batches=0,lastMs=0,lastConfirmed=0,queue=0}
-local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.anyFoodFarm or state.cfg.scrapFarm end
+local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.scrapFarm end
 local function extraFood(o)
  for _,key in ipairs({"Food","HungerRestore","Hunger","FoodValue","HungerValue","Edible","IsFood","Nutrition","RestoreHunger"}) do
   local v=o:GetAttribute(key);if v==true or (type(v)=="number" and v>0) then return true end
@@ -403,18 +430,23 @@ end
 local function eligibleKind(o,k)
  local n=o.Name:lower()
  if contains(n,"bush") or contains(n,"shrub") or contains(n,"plant") or contains(n,"chest") or contains(n,"lost child") then return false end
- return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or ((state.cfg.foodFarm or state.cfg.anyFoodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
+ return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or ((state.cfg.foodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
 end
 local queueMode=""
-local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.anyFoodFarm)..tostring(state.cfg.scrapFarm) end
+local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm) end
 local function rebuildMetalQueue(items,r)
  metalQueue={};queueFolder=items;queueAt=os.clock();queueOrigin=r.Position;queueIndex=1;queueMode=modeSignature()
- for _,o in ipairs(items:GetChildren()) do
+ local objects={};local folders={items};local folderIndex=1
+ while folderIndex<=#folders do
+  local folder=folders[folderIndex];folderIndex=folderIndex+1
+  for _,o in ipairs(folder:GetChildren()) do if o:IsA("Folder") then folders[#folders+1]=o else objects[#objects+1]=o end end
+ end
+ for _,o in ipairs(objects) do
   local k=itemKind(o)
-  if state.cfg.anyFoodFarm and k=="Other" and extraFood(o) then k="Food" end
-  if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and eligibleKind(o,k) and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
+  if state.cfg.foodFarm and k=="Other" and extraFood(o) then k="Food" end
+  if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and eligibleKind(o,k) and not seenItem(o) and os.clock()>=(cooldown[o] or 0) and (not state.isVegetation or not state.isVegetation(o,true,true)) then
    local p=part(o)
-   if p and not p.Anchored then
+   if p and not p.Anchored and not (p.AssemblyRootPart and p.AssemblyRootPart.Anchored) then
     local d=(p.Position-r.Position).Magnitude
     if d<=state.cfg.scrapRadius then metalQueue[#metalQueue+1]={o=o,d=d,k=k} end
    end
@@ -425,8 +457,10 @@ local function rebuildMetalQueue(items,r)
 end
 local function pickup()
  if not farmActive() then return false end
- if bring.active or unloading or ((state.cfg.autoUnload or manualUnload) and unloadBag~=nil) or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
- if pending.loot then lootStatus="ожидание ответа";return false end
+ if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
+ if pending.loot then
+  if pending.loot.remaining==0 then pending.loot=nil;event("loot_recover","completed stale batch") else lootStatus="ожидание ответа";task.wait(.06);return false end
+ end
  local r=root();if not r then lootStatus="нет персонажа";return false end
  local bag,info=sack();lootStatus=info;if not bag then task.wait(.06);return false end
  local items=workspace:FindFirstChild("Items");if not items then lootStatus="нет workspace.Items";return false end
@@ -438,8 +472,8 @@ local function pickup()
  local batch={};local maxBatch=math.min(metalStats.batchSize,cap-before)
  while #batch<maxBatch and queueIndex<=#metalQueue do
   local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
-  local p=o.Parent==items and part(o)
-  if p and not p.Anchored and eligibleKind(o,target.k) and (p.Position-r.Position).Magnitude<=state.cfg.scrapRadius and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
+  local p=inItemFolder(o,items) and part(o)
+  if p and not p.Anchored and not (p.AssemblyRootPart and p.AssemblyRootPart.Anchored) and eligibleKind(o,target.k) and (p.Position-r.Position).Magnitude<=state.cfg.scrapRadius and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
    batch[#batch+1]={o=o,id=stableId(o),name=o.Name,kind=target.k,done=false}
    cooldown[o]=os.clock()+3
   end
@@ -451,9 +485,9 @@ local function pickup()
  for _,entry in ipairs(batch) do
   counts.attempts=counts.attempts+1
   task.spawn(function()
-   entry.ok,entry.result=pcall(function() return store:InvokeServer(bag,entry.o) end)
+   entry.ok,entry.result=pcall(function() if not state.alive or not inItemFolder(entry.o,items) or not bag.Parent then return false end;return store:InvokeServer(bag,entry.o) end)
    entry.done=true;marker.remaining=marker.remaining-1
-   if marker.remaining==0 and marker.timedOut and pending.loot==marker then pending.loot=nil end
+   if marker.remaining==0 and marker.timedOut and pending.loot==marker then local current=bag:GetAttribute("NumberItems");if type(current)=="number" then event("loot_late","bag delta="..math.max(0,current-before)) end;pending.loot=nil end
   end)
  end
  local deadline=os.clock()+4
@@ -463,11 +497,12 @@ local function pickup()
   event("loot_timeout","pending="..marker.remaining);return false
  end
  -- Confirm the group by the actual bag count; don't credit failed requests.
+ if not state.alive then if pending.loot==marker then pending.loot=nil end;return false end
  local after=bag:GetAttribute("NumberItems")
- local settle=os.clock()+.4
+ local settle=os.clock()+.6
  while state.alive and type(after)=="number" and after<before+#batch and os.clock()<settle do
   local allGone=true
-  for _,e in ipairs(batch) do if e.ok and e.o.Parent==items then allGone=false;break end end
+  for _,e in ipairs(batch) do if e.ok and inItemFolder(e.o,items) then allGone=false;break end end
   if after>before and allGone then break end
   RunService.Heartbeat:Wait();after=bag:GetAttribute("NumberItems")
  end
@@ -475,7 +510,7 @@ local function pickup()
  local credited=0
  -- Prefer objects that actually left the world; never blindly count each RPC.
  for _,entry in ipairs(batch) do
-  if credited<delta and entry.ok and entry.o.Parent~=items then
+  if credited<delta and entry.ok and not inItemFolder(entry.o,items) then
    remember(entry.o,entry.id);credited=credited+1;entry.confirmed=true
   end
  end
@@ -575,7 +610,7 @@ end
 local function chop()
  if not state.cfg.chop then chopStatus="выключено";return false end
  if pending.chop then chopStatus="ожидание ответа";return false end
- if bring.active or unloading or ((state.cfg.autoUnload or manualUnload) and unloadBag~=nil) or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
+ if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
  local r=root();if not r then chopStatus="нет персонажа";return false end
  local bag,bagInfo=sack()
  if not bag then chopStatus=bagInfo;return false end
@@ -621,7 +656,7 @@ local function chop()
  if not ok then failures[best]=(failures[best] or 0)+1;treeCooldown[best]=os.clock()+4;error("chop "..name.." "..mode..": "..tostring(result)) end
  local deadline=os.clock()+.26;local after=health(best)
  while state.alive and best:IsDescendantOf(workspace) and (not before or not after or after>=before) and os.clock()<deadline do task.wait(.02);after=health(best) end
- if not best:IsDescendantOf(workspace) or (after and after<=0) then
+ if (after and after<=0) or (not best:IsDescendantOf(workspace) and result==true) then
   counts.treesFelled=counts.treesFelled+1;counts.chopObserved=counts.chopObserved+1;event("tree_felled",name)
  elseif before and after and after<before then
   failures[best]=0;counts.chopObserved=counts.chopObserved+1;event("chop_observed",name.." "..before.." -> "..after)
@@ -645,7 +680,7 @@ local function loadedSack(fullOnly)
  return best
 end
 manualUnloadAction=function()
- if unloading or manualUnload then return end
+ if unloading or manualUnload or bring.active or (state.chestNav and state.chestNav.busy) then if notify then notify("Действие уже выполняется",C.muted) end;return end
  local bag=loadedSack(false)
  if not bag then notify("Нет заполненного мешка",C.muted);return end
  manualUnload=true;unloadBag=bag;nextUnload=0;unloadStatus="в очереди"
@@ -657,13 +692,13 @@ local function dropRemotes()
  for _,o in ipairs(folder:GetDescendants()) do
   if o:IsA("RemoteFunction") or o:IsA("RemoteEvent") then
    local n=o.Name:lower()
-   if (contains(n,"bag") or contains(n,"sack")) and (contains(n,"unstore") or contains(n,"drop") or contains(n,"unload") or contains(n,"empty") or contains(n,"retrieve")) then
+   if (contains(n,"bag") or contains(n,"sack")) and (contains(n,"unstore") or contains(n,"drop") or contains(n,"unload") or contains(n,"empty") or contains(n,"retrieve")) and not (contains(n,"equip") or contains(n,"destroy") or contains(n,"delete") or contains(n,"purchase")) then
     local bulk=contains(n,"all") or contains(n,"empty") or contains(n,"unload")
     out[#out+1]={remote=o,bulk=bulk};unloadInfo.candidates[#unloadInfo.candidates+1]=o.Name..":"..o.ClassName
    end
   end
  end
- table.sort(out,function(a,b) if a.bulk~=b.bulk then return a.bulk end;return a.remote.Name<b.remote.Name end)
+ table.sort(out,function(a,b) if a.remote.Name==unloadInfo.confirmedRemote then return b.remote.Name~=unloadInfo.confirmedRemote elseif b.remote.Name==unloadInfo.confirmedRemote then return false end;if a.bulk~=b.bulk then return a.bulk end;return a.remote.Name<b.remote.Name end)
  return out
 end
 local function equippedBag(bag)
@@ -695,21 +730,21 @@ end
 local function waitDecrease(bag,before,limit)
  local deadline=os.clock()+limit
  local n=bag:GetAttribute("NumberItems")
- while state.alive and (manualUnload or state.cfg.autoUnload) and type(n)=="number" and n>=before and os.clock()<deadline do
+ while state.alive and manualUnload and type(n)=="number" and n>=before and os.clock()<deadline do
   RunService.Heartbeat:Wait();n=bag:GetAttribute("NumberItems")
  end
  return type(n)=="number" and n<before,n
 end
 local function unload()
- if not state.cfg.autoUnload and not manualUnload then unloadBag=nil;unloadStatus="выключена";return false end
- if bring.active or unloading or pending.loot or pending.chop or pending.unload or os.clock()<nextUnload then return false end
+ if not manualUnload then unloadBag=nil;unloadStatus="выключена";return false end
+ if bring.active or (state.chestNav and state.chestNav.busy) or unloading or pending.loot or pending.chop or pending.unload or os.clock()<nextUnload then return false end
  local bag=unloadBag
- if not bag or not bag.Parent or (bag:GetAttribute("NumberItems") or 0)<=0 then bag=loadedSack(not manualUnload);unloadBag=bag end
+ if not bag or not bag.Parent or (bag:GetAttribute("NumberItems") or 0)<=0 then unloadBag=nil;manualUnload=false;unloadStatus="завершено";return false end
  if not bag then manualUnload=false;unloadStatus="ожидание заполнения";return false end
  local before=bag:GetAttribute("NumberItems")
  if type(before)~="number" or before<=0 then unloadBag=nil;manualUnload=false;return false end
  local items=workspace:FindFirstChild("Items");local r=root()
- if not items or not r then unloadStatus="нет мира или персонажа";return false end
+ if not items or not r then unloadStatus="нет мира или персонажа";manualUnload=false;unloadBag=nil;return false end
  unloading=true;counts.unloadAttempts=counts.unloadAttempts+1;unloadInfo.before=before;unloadInfo.lastError=""
  local seen={};for _,o in ipairs(items:GetChildren()) do seen[o]=true end
  local dropPos=r.Position
@@ -718,12 +753,14 @@ local function unload()
   local p=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
   if p and (p.Position-dropPos).Magnitude<=30 then dropped[o]=true;remember(o,stableId(o)) end
  end
- local conn=items.ChildAdded:Connect(function(o) task.defer(function() if o.Parent then pcall(protect,o) end end) end)
+ state.dropConnections=state.dropConnections or {}
+ local conn=items.ChildAdded:Connect(function(o) task.defer(function() if state.alive and o.Parent then pcall(protect,o) end end) end)
+ state.dropConnections[conn]=true
  local ok,err=xpcall(function()
   local remotes=dropRemotes()
   local progressed=false
   for _,entry in ipairs(remotes) do
-   if not state.alive or not (manualUnload or state.cfg.autoUnload) then return end
+   if not state.alive or not manualUnload then return end
    local rm=entry.remote
    unloadInfo.method=rm.Name;unloadStatus="выгрузка: "..rm.Name
    local success,result=bounded("unload",function()
@@ -732,7 +769,7 @@ local function unload()
    unloadInfo.lastResult=tostring(result):sub(1,160)
    if not success then unloadInfo.lastError=tostring(result):sub(1,160) end
    local decreased=waitDecrease(bag,before,.55)
-   if decreased then progressed=true;break end
+   if decreased then progressed=true;unloadInfo.confirmedRemote=rm.Name;break end
    if pending.unload then error("drop request pending: "..rm.Name) end
   end
   if not progressed then
@@ -759,10 +796,11 @@ local function unload()
    unloadInfo.method="mobile_hold"
    unloadStatus="удержание Unstore"
    local down,why=pcall(function() firesignal(btn.MouseButton1Down,0,0) end)
+   if down then state.releaseUnstore=function() pcall(function() firesignal(btn.MouseButton1Up,0,0) end) end end
    if down then
     local untilHold=os.clock()+3.2
-    while state.alive and (manualUnload or state.cfg.autoUnload) and os.clock()<untilHold and (bag:GetAttribute("NumberItems") or before)>0 do RunService.Heartbeat:Wait() end
-    pcall(function() firesignal(btn.MouseButton1Up,0,0) end)
+    while state.alive and manualUnload and os.clock()<untilHold and (bag:GetAttribute("NumberItems") or before)>0 do RunService.Heartbeat:Wait() end
+    if state.releaseUnstore then state.releaseUnstore();state.releaseUnstore=nil end
     waitDecrease(bag,before,.35)
    else unloadInfo.lastError=tostring(why) end
    if (bag:GetAttribute("NumberItems") or before)>=before then
@@ -773,6 +811,7 @@ local function unload()
     if not decreased then pcall(function() firesignal(btn.MouseButton1Click) end);waitDecrease(bag,before,.5) end
    end
   end
+  if not state.alive or not manualUnload then return end
   local after=bag:GetAttribute("NumberItems");unloadInfo.after=after or -1
   if type(after)=="number" and after<before then
    counts.unloaded=counts.unloaded+before-after;unloadStatus="выгружено "..(before-after);event("unload_ok",before.." -> "..after.." | "..unloadInfo.method)
@@ -780,12 +819,13 @@ local function unload()
   else error("NumberItems не уменьшился | "..unloadInfo.method) end
  end,function(e) return tostring(e) end)
  for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end
- task.delay(.6,function() conn:Disconnect();for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end)
- unloading=false;blockUntil=os.clock()+.65
+ task.delay(1.2,function() pcall(function() conn:Disconnect() end);state.dropConnections[conn]=nil;if state.alive and items.Parent then for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end end)
+ unloading=false;blockUntil=os.clock()+1.25
  nextUnload=os.clock()+.08
  if not ok then
+  if state.releaseUnstore then state.releaseUnstore();state.releaseUnstore=nil end
   unloadInfo.lastError=err;counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,100)
-  manualUnload=false;unloadBag=nil;state.cfg.autoUnload=false;nextUnload=os.clock()+3
+  manualUnload=false;unloadBag=nil;nextUnload=os.clock()+3
   error(err)
  end
  return true
@@ -812,11 +852,11 @@ local function plantMetadata(o)
  for _,tag in ipairs(CollectionService:GetTags(o)) do if blockedName(tag) or contains(tag:lower(),"harvest") then return true end end
  return false
 end
-local function vegetation(o,deep)
+local function vegetation(o,deep,allowLooseBerry)
  if blockedName(o.Name) or plantMetadata(o) then return true end
  -- Ambiguous berry models can be harvestable bushes under an item-like name.
  local n=o.Name:lower()
- if contains(n,"berry") or contains(n,"berries") then return true end
+ if not allowLooseBerry and (contains(n,"berry") or contains(n,"berries")) then return true end
  if o:IsA("Model") and (o:FindFirstChild("Leaves",true) or o:FindFirstChild("Branches",true) or o:FindFirstChild("Trunk",true)) then return true end
  if not deep then return false end
  local leaf,stem=false,false
@@ -834,19 +874,7 @@ local function vegetation(o,deep)
  end
  return false
 end
-local itemContainerNames={items=true,droppeditems=true,worlditems=true,looseitems=true,spawneditems=true,lootitems=true,grounditems=true,physicalitems=true,interactableitems=true,pickupitems=true,collectibleitems=true}
-local function itemContainer(o)
- return o and o:IsA("Folder") and itemContainerNames[o.Name:lower():gsub("[%s_%-]","")]==true
-end
-local function inItemFolder(o,items)
- local p=o.Parent
- while p and p~=workspace do
-  if p==items or itemContainer(p) then return true end
-  if not p:IsA("Folder") then return false end
-  p=p.Parent
- end
- return false
-end
+state.isVegetation=vegetation
 local brought=setmetatable({},{__mode="k"})
 local function nearPrevious(o,p,center)
  local previous=brought[o]
@@ -876,6 +904,7 @@ local function movable(o,items,deep)
  return p,k
 end
 local function skip(reason,obj)
+ if obj and state.bringSkipSeen then if state.bringSkipSeen[obj] then return end;state.bringSkipSeen[obj]=true end
  bring.skipped=bring.skipped+1;bring.reasons[reason]=(bring.reasons[reason] or 0)+1
  if obj and reason~="already_near" and reason~="filtered" and reason~="outside_radius" then
   local key=obj.Name..":"..reason
@@ -885,15 +914,16 @@ end
 -- Move eligible loaded items within the selected radius into concentric rings.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
- state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.anyFoodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil
+ if state.chestNav and state.chestNav.busy then notify("Идёт поиск сундука",C.muted);return end
+ state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
+ bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
-  guard("bring",function()
+  local completed,completion=guard("bring",function()
    local deadline=os.clock()+5
-   while state.alive and not bring.cancel and (unloading or pending.loot or pending.chop) and os.clock()<deadline do task.wait(.05) end
-   if unloading or pending.loot or pending.chop then error("previous farm action still pending") end
+   while state.alive and not bring.cancel and (unloading or pending.loot or pending.chop or pending.unload) and os.clock()<deadline do task.wait(.05) end
+   if unloading or pending.loot or pending.chop or pending.unload then error("previous farm action still pending") end
    if not state.alive or bring.cancel then return false end
    local items=workspace:FindFirstChild("Items")
    local startDrag=remote("RequestStartDraggingItem");local stopDrag=remote("StopDraggingItem")
@@ -924,7 +954,7 @@ bringAction=function()
     end
     task.spawn(function()
      for _,point in ipairs(points) do
-      if not state.alive or bring.cancel or not bring.active then break end
+      if not state.alive or bring.cancel or not bring.active or bring.stream~=stream then break end
       stream.requests=stream.requests+1
       local ok,err=pcall(function() player:RequestStreamAroundAsync(point,.65) end)
       if ok then stream.returned=stream.returned+1 else stream.errors=stream.errors+1;stream.lastError=tostring(err):sub(1,140);break end
@@ -967,11 +997,11 @@ bringAction=function()
     unique[o]=true
     if not scanSeen[o] then scanSeen[o]=true;bring.discovered=bring.discovered+1 end
     local rawPart=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
-    if radius>0 and rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_radius")
+    if radius>0 and rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_radius",o)
     else
      local p,k=movable(o,items,true)
      if p and nearPrevious(o,p,center) then
-      attemptedThisRun[o]=true;bring.alreadyNear=bring.alreadyNear+1;skip("already_near")
+      attemptedThisRun[o]=true;bring.alreadyNear=bring.alreadyNear+1;skip("already_near",o)
      elseif p then
       local size=o:IsA("Model") and o:GetExtentsSize() or p.Size
       queue[#queue+1]={object=o,kind=k,width=math.clamp(math.max(size.X,size.Z),2.8,16),height=math.clamp(size.Y/2,.5,8),distance=(p.Position-center).Magnitude}
@@ -1026,7 +1056,7 @@ bringAction=function()
     if not state.alive or bring.cancel then break end
     local o=entry.object
     attemptedThisRun[o]=true
-    local p,reason=movable(o,items,false)
+    local p,reason=movable(o,items,true)
     if radius>0 and p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
     if p then
      local horizontal=center+entry.offset
@@ -1042,10 +1072,10 @@ bringAction=function()
       else p.CFrame=p.CFrame+target-p.Position end
       moved=true
      end)
-     if started then pcall(function() stopDrag:FireServer(o) end) end
+     if started then local released,why=pcall(function() stopDrag:FireServer(o) end);if not released then bring.errors=bring.errors+1;event("bring_release_error",tostring(why):sub(1,120)) end end
      if ok and moved then verify[#verify+1]={object=o,target=target} elseif not ok then bring.errors=bring.errors+1;event("bring_error",tostring(err):sub(1,120)) end
      -- The next item starts on the next heartbeat; no fixed per-item sleep.
-    else skip(reason) end
+    else skip(reason,o) end
     if i%64==0 then RunService.Heartbeat:Wait() end
    end
    task.wait(.15)
@@ -1061,9 +1091,9 @@ bringAction=function()
    event("bring_end",string.format("observed=%d unconfirmed=%d errors=%d",bring.observed,bring.unconfirmed,bring.errors))
    return true
   end)
-  if bring.status=="подготовка" then bring.status="не запущено" elseif bring.status:find("/") then bring.status="прервано" end
-  bring.active=false
-  if state.alive then bringButton.Text="ПРИТЯНУТЬ ВОКРУГ СЕБЯ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
+  if not completed then bring.status="ошибка" elseif bring.cancel then bring.status="остановлено" elseif completion==false then bring.status="прервано" end
+  bring.active=false;state.bringSkipSeen=nil
+  if state.alive then bringButton.Text="ПРИТЯНУТЬ ВОКРУГ СЕБЯ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,completed and C.green or C.red) end
  end)
 end
 -- Chest navigation history survives streaming out/in during this run.
@@ -1100,14 +1130,17 @@ do
   return false
  end
  local function navigate()
-  if bring.active or unloading or pending.loot or pending.chop or pending.unload then notify("Дождись окончания текущего действия",C.muted);return false end
+  local deadline=os.clock()+4.5
+  while state.alive and not state.chestNav.cancel and (unloading or pending.loot or pending.chop or pending.unload) and os.clock()<deadline do RunService.Heartbeat:Wait() end
+  if not state.alive or state.chestNav.cancel then return false end
+  if bring.active or unloading or pending.loot or pending.chop or pending.unload then state.chestNav.status="занято";notify("Дождись окончания текущего действия",C.muted);return false end
   local r=root();local char=player.Character
   if not r or not char then error("character missing") end
   local best,bestPos,bestDistance=nil,nil,math.huge
   local seen={}
   local found=0
   for i,o in ipairs(workspace:GetDescendants()) do
-   if not state.alive then return false end
+   if not state.alive or state.chestNav.cancel then return false end
    if contains(o.Name:lower(),"chest") then
     local chest=chestRoot(o)
     if chest and not seen[chest] then
@@ -1140,8 +1173,11 @@ do
   local height=r.Size.Y/2+(humanoid and humanoid.HipHeight or 2)+.25
   local target=Vector3.new(side.X,hit and hit.Position.Y+height or bestPos.Y+3,side.Z)
   local look=Vector3.new(bestPos.X,target.Y,bestPos.Z)
-  char:PivotTo(CFrame.lookAt(target,look))
-  RunService.Heartbeat:Wait()
+  if not state.alive or state.chestNav.cancel or player.Character~=char then return false end
+  local pivotOffset=r.CFrame:ToObjectSpace(char:GetPivot())
+  char:PivotTo(CFrame.lookAt(target,look)*pivotOffset)
+  task.wait(.35)
+  if not state.alive or state.chestNav.cancel or player.Character~=char then return false end
   local actual=root()
   if not actual or (actual.Position-target).Magnitude>12 then state.chestNav.status="не подтверждено";notify("ТП не подтверждён",C.red);return false end
   visitedObjects[best]=true;local id=stableId(best);if id then visitedIds[id]=true end
@@ -1154,9 +1190,10 @@ do
  end
  state.chestTeleport=function()
   if state.chestNav.busy then return end
-  state.chestNav.busy=true;state.chestNav.status="поиск";state.chestButton.Text="ПОИСК СУНДУКА..."
+  state.chestNav.busy=true;state.chestNav.cancel=false;state.chestNav.status="поиск";state.chestButton.Text="ПОИСК СУНДУКА..."
   task.spawn(function()
-   guard("chest_tp",navigate)
+   local ok,result=guard("chest_tp",navigate)
+   if not ok then state.chestNav.status="ошибка" elseif state.chestNav.cancel then state.chestNav.status="отменено" elseif result==false and state.chestNav.status=="поиск" then state.chestNav.status="прервано" end
    state.chestNav.busy=false
    if state.alive then state.chestButton.Text="ТП К БЛИЖАЙШЕМУ СУНДУКУ";state.chestLabel.Text="Посещено: "..state.chestNav.visited.." • найдено: "..state.chestNav.found end
   end)
@@ -1167,7 +1204,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=21,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=22,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1184,7 +1221,7 @@ row(diag,"Диагностика разгрузки",function()
  local list=dropRemotes();findUnstore();event("unload_probe","remotes="..#list.." gui="..#(unloadInfo.guiCandidates or {}));notify("Диагностика готова — скопируй JSON",C.green)
 end)
 row(diag,"Сканировать мир повторно",function() task.spawn(function() guard("rescan",rescan) end) end)
-row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.anyFoodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil;bring.cancel=true;notify("Автоматизация остановлена",C.green) end)
+row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil;bring.cancel=true;if state.chestNav then state.chestNav.cancel=true end;notify("Автоматизация остановлена",C.green) end)
 local lastLog=statusRow(diag,"Последнее событие: —")
 local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,392),UDim2.fromOffset(305,23),C.muted)
 local drag,origin,initial
@@ -1211,7 +1248,7 @@ local function espActive() for k in pairs(cats) do if state.cfg[k] then return t
 gated("esp",.65,espActive,draw)
 gated("pickup",0,function() return not bring.active and farmActive() end,pickup)
 gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
-gated("unload",.05,function() return (state.cfg.autoUnload or manualUnload) and not bring.active end,unload)
+gated("unload",.05,function() return manualUnload and not bring.active end,unload)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
  local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
 end)
@@ -1234,7 +1271,11 @@ loop("hud",1,function()
  fit()
 end)
 function state.stop()
- state.alive=false;bring.cancel=true
+ if not state.alive then return end
+ state.alive=false;bring.cancel=true;manualUnload=false;unloadBag=nil
+ if state.chestNav then state.chestNav.cancel=true end
+ if state.releaseUnstore then state.releaseUnstore();state.releaseUnstore=nil end
+ for conn in pairs(state.dropConnections or {}) do pcall(function() conn:Disconnect() end) end
  restoreLight()
  for _,c in ipairs(state.conns) do pcall(function() c:Disconnect() end) end
  for o in pairs(state.marks) do unmark(o) end
