@@ -1,4 +1,4 @@
--- ECLIPSE CRIMINAL V1.3
+-- ECLIPSE CRIMINAL V1.4
 -- Client-side overlay. No third-party loader, token or external requests.
 -- Server NPC immunity and free equipment are NOT implemented.
 local P=game:GetService("Players")
@@ -35,7 +35,7 @@ local mini=make("TextButton",head,{Size=UDim2.fromOffset(29,27),Position=UDim2.n
 corner(mini)
 local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-12,1,-71),Position=UDim2.fromOffset(6,38),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
 make("UIListLayout",body,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
-local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.3",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
+local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.4",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
 local seq=0
 local function button(text,fn)
  seq=seq+1
@@ -218,6 +218,119 @@ local function toggle(key,title)
  b.Text=title.."  •  "..(cfg[key] and "ВКЛ" or "ВЫКЛ")
  b.TextColor3=cfg[key] and accent or C(224,231,245)
 end
+section("ПЕРСОНАЖ • ТЕСТ")
+local staminaOn,hpOn=false,false
+local staminaBtn,hpBtn
+local tracked={}
+local maxNames={stamina={"MaxStamina","StaminaMax","MaximumStamina"},currentstamina={"MaxStamina","StaminaMax","MaximumStamina"},sprintstamina={"MaxSprintStamina","MaxStamina"},endurance={"MaxEndurance","EnduranceMax"},energy={"MaxEnergy","EnergyMax"}}
+local function normalize(n) return n:lower():gsub("[^%w]","") end
+local function findMax(o,keys)
+ if not o then return nil end
+ for _,k in ipairs(keys) do
+  local a=o:GetAttribute(k)
+  if type(a)=="number" and a>0 and a<1e7 then return a end
+  local v=o:FindFirstChild(k)
+  if v and (v:IsA("NumberValue") or v:IsA("IntValue")) and v.Value>0 and v.Value<1e7 then return v.Value end
+ end
+end
+local function discoverStamina()
+ local ch=me.Character
+ local roots={me}
+ if ch then table.insert(roots,ch) end
+ local ps=me:FindFirstChild("PlayerScripts"); if ps then table.insert(roots,ps) end
+ local found={}
+ local seen={}
+ local function inspect(o)
+  if seen[o] then return end
+  seen[o]=true
+  for k,v in pairs(o:GetAttributes()) do
+   local keys=maxNames[normalize(k)]
+   if keys and type(v)=="number" then
+    local mx=findMax(o,keys) or findMax(o.Parent,keys)
+    if mx then table.insert(found,{o=o,k=k,max=mx}) end
+   end
+  end
+  local keys=maxNames[normalize(o.Name)]
+  if keys and (o:IsA("NumberValue") or o:IsA("IntValue")) then
+   local mx=findMax(o.Parent,keys)
+   if mx then table.insert(found,{o=o,max=mx}) end
+  end
+ end
+ for _,root in ipairs(roots) do
+  inspect(root)
+  for _,o in ipairs(root:GetDescendants()) do
+   if o:IsA("Folder") or o:IsA("Configuration") or o:IsA("Model") or o:IsA("Humanoid") or o:IsA("NumberValue") or o:IsA("IntValue") or o:IsA("LocalScript") or o:IsA("ModuleScript") then inspect(o) end
+  end
+ end
+ tracked=found
+end
+local hpHum,hpOriginal,hpTarget
+local function releaseHP()
+ if hpHum and hpHum.Parent and hpOriginal then
+  pcall(function()
+   if hpHum.MaxHealth==hpTarget then
+    local ratio=math.clamp(hpHum.Health/math.max(1,hpTarget),0,1)
+    hpHum.MaxHealth=hpOriginal
+    if hpHum.Health>0 then hpHum.Health=hpOriginal*ratio end
+   end
+  end)
+ end
+ hpHum,hpOriginal,hpTarget=nil,nil,nil
+end
+staminaBtn=button("Бег без усталости • ВЫКЛ",function(b)
+ staminaOn=not staminaOn
+ if staminaOn then
+  discoverStamina()
+  b.Text=#tracked>0 and "Выносливость • тест ВКЛ" or "Выносливость • поиск..."
+  status.Text=#tracked>0 and ("Найдено полей: "..#tracked.." (клиент)") or "Поля не найдены; сервер не проверен"
+ else tracked={}; b.Text="Бег без усталости • ВЫКЛ" end
+ b.TextColor3=staminaOn and accent or C(224,231,245)
+end)
+hpBtn=button("Здоровье ×2 • ВЫКЛ",function(b)
+ hpOn=not hpOn
+ if not hpOn then releaseHP() end
+ b.Text=hpOn and "Здоровье ×2 • тест ВКЛ" or "Здоровье ×2 • ВЫКЛ"
+ b.TextColor3=hpOn and accent or C(224,231,245)
+ if hpOn then status.Text="Изменение HP на клиенте; сервер не проверен" end
+end)
+bind(me.CharacterRemoving,function()
+ releaseHP()
+ tracked={}
+end)
+task.spawn(function()
+ local nextScan=0
+ while alive do
+  if staminaOn then
+   if os.clock()>=nextScan then
+    nextScan=os.clock()+3
+    pcall(discoverStamina)
+    staminaBtn.Text=#tracked>0 and ("Выносливость • "..#tracked.." полей") or "Выносливость • нет полей"
+   end
+   for _,x in ipairs(tracked) do
+    if x.o.Parent then pcall(function()
+     if x.k then
+      local v=x.o:GetAttribute(x.k)
+      if type(v)=="number" and v<x.max then x.o:SetAttribute(x.k,x.max) end
+     elseif x.o.Value<x.max then x.o.Value=x.max end
+    end) end
+   end
+  end
+  if hpOn then
+   local ch=me.Character
+   local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+   if hum and hum.Health>0 and hum~=hpHum then
+    releaseHP()
+    hpHum=hum; hpOriginal=hum.MaxHealth; hpTarget=hpOriginal*2
+    local ratio=hum.Health/math.max(1,hpOriginal)
+    local ok=pcall(function() hum.MaxHealth=hpTarget; hum.Health=math.min(hpTarget,hpTarget*ratio) end)
+    hpBtn.Text=ok and ("HP ×2 • "..math.floor(hum.MaxHealth).." (лок.)") or "HP ×2 • ошибка"
+   elseif hum and hum==hpHum and hum.MaxHealth~=hpTarget then
+    hpBtn.Text="HP ×2 • сброшено игрой"
+   end
+  end
+  task.wait(.2)
+ end
+end)
 section("ДОБЫЧА И NPC")
 toggle("loot","ESP предметов")
 toggle("npc","ESP охраны и NPC")
@@ -262,6 +375,7 @@ button("Снаряжение • диагностика",function() report("сн
 button("Обновить ESP",function() dirty=true; status.Text="Запрошено обновление" end)
 local function stop()
  if not alive then return end
+ releaseHP()
  alive=false
  for _,c in ipairs(links) do c:Disconnect() end
  clear(); gui:Destroy()
@@ -287,4 +401,4 @@ end)
 section("СТАТУС")
 local countLabel=make("TextLabel",body,{Size=UDim2.new(1,-4,0,22),BackgroundTransparency=1,TextColor3=C(170,184,205),TextSize=12,Text="Метки: 0",Font=Enum.Font.Gotham,LayoutOrder=seq+1})
 task.spawn(function() while alive do countLabel.Text="Метки: "..lastCount; task.wait(1) end end)
-print("ECLIPSE CRIMINAL V1.3 loaded")
+print("ECLIPSE CRIMINAL V1.4 loaded")
