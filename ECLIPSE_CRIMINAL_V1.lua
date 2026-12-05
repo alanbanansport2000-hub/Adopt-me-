@@ -1,4 +1,4 @@
--- ECLIPSE CRIMINAL V1.5
+-- ECLIPSE CRIMINAL V1.6
 -- Client-side overlay. No third-party loader, token or external requests.
 -- Server NPC immunity and free equipment are NOT implemented.
 local P=game:GetService("Players")
@@ -35,7 +35,7 @@ local mini=make("TextButton",head,{Size=UDim2.fromOffset(29,27),Position=UDim2.n
 corner(mini)
 local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-12,1,-103),Position=UDim2.fromOffset(6,70),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
 make("UIListLayout",body,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
-local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.5",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
+local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.6",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
 local seq=0
 local page="player"
 local groups={player={},esp={},settings={}}
@@ -348,7 +348,7 @@ task.spawn(function()
      if ok then valid=valid+1 end
     end
    end
-   if os.clock()>=nextStatus then staminaBtn.Text=valid>0 and ("Бег • "..valid.." лок. полей") or "Бег • поля не найдены"; nextStatus=os.clock()+1 end
+   if os.clock()>=nextStatus then staminaBtn.Text=valid>0 and ("Бег • "..valid.." лок. полей") or "Стамина • не найдена"; nextStatus=os.clock()+1 end
   end
   if hpOn then
    local ch=me.Character
@@ -371,6 +371,60 @@ task.spawn(function()
    end
   end
   task.wait((staminaOn or hpOn) and .1 or .5)
+ end
+end)
+-- Auto-run and fall protection are independent of the stamina/HP fields.
+local RunService=game:GetService("RunService")
+local autoRun,softFall=false,false
+local speedTarget=26
+local runHum,originalSpeed,lastApplied
+local function restoreSpeed()
+ if runHum and runHum.Parent and originalSpeed and runHum.WalkSpeed==lastApplied then
+  pcall(function() runHum.WalkSpeed=originalSpeed end)
+ end
+ runHum,originalSpeed,lastApplied=nil,nil,nil
+end
+local autoBtn=button("Автобег • ВЫКЛ",function(b)
+ autoRun=not autoRun
+ if not autoRun then restoreSpeed() end
+ b.Text=autoRun and "Автобег • ВКЛ" or "Автобег • ВЫКЛ"
+ b.TextColor3=autoRun and accent or C(224,231,245)
+ status.Text=autoRun and "Скорость движения: "..speedTarget.." (клиент)" or "Автобег выключен"
+end)
+local speeds={22,26,30,36}; local speedIndex=2
+button("Скорость: 26",function(b)
+ speedIndex=speedIndex%#speeds+1; speedTarget=speeds[speedIndex]
+ b.Text="Скорость: "..speedTarget
+end)
+local fallBtn=button("Анти-падение • ВЫКЛ",function(b)
+ softFall=not softFall
+ b.Text=softFall and "Анти-падение • ВКЛ" or "Анти-падение • ВЫКЛ"
+ b.TextColor3=softFall and accent or C(224,231,245)
+ if softFall then status.Text="Ограничение скорости падения; не гарантия бессмертия" end
+end)
+bind(me.CharacterRemoving,restoreSpeed)
+local elapsed=0
+bind(RunService.Heartbeat,function(dt)
+ if not alive or (not autoRun and not softFall) then return end
+ local ch=me.Character
+ local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+ local root=ch and ch:FindFirstChild("HumanoidRootPart")
+ if not hum or hum.Health<=0 or not root then return end
+ if softFall and not hum.SeatPart and hum:GetState()==Enum.HumanoidStateType.Freefall then
+  local v=root.AssemblyLinearVelocity
+  if v.Y< -24 then root.AssemblyLinearVelocity=Vector3.new(v.X,-24,v.Z) end
+ end
+ elapsed=elapsed+dt
+ if elapsed<.075 then return end
+ elapsed=0
+ if autoRun then
+  if runHum~=hum then restoreSpeed(); runHum=hum; originalSpeed=hum.WalkSpeed end
+  local state=hum:GetState()
+  local moving=hum.MoveDirection.Magnitude>.05 and not hum.SeatPart and state~=Enum.HumanoidStateType.Swimming and state~=Enum.HumanoidStateType.Climbing and state~=Enum.HumanoidStateType.Physics and state~=Enum.HumanoidStateType.Ragdoll
+  if moving then
+   if hum.WalkSpeed~=lastApplied and hum.WalkSpeed~=speedTarget then originalSpeed=hum.WalkSpeed end
+   if hum.WalkSpeed<speedTarget then hum.WalkSpeed=speedTarget; lastApplied=speedTarget end
+  elseif lastApplied and hum.WalkSpeed==lastApplied then hum.WalkSpeed=originalSpeed; lastApplied=nil end
  end
 end)
 currentGroup="esp"
@@ -419,6 +473,7 @@ button("Снаряжение • диагностика",function() report("сн
 button("Обновить ESP",function() forceScan=true; status.Text="Запрошено обновление" end)
 local function stop()
  if not alive then return end
+ restoreSpeed()
  releaseHP()
  alive=false
  for _,c in ipairs(links) do c:Disconnect() end
@@ -447,4 +502,4 @@ local countLabel=make("TextLabel",body,{Size=UDim2.new(1,-4,0,22),BackgroundTran
 register(countLabel)
 showPage("player")
 task.spawn(function() while alive do countLabel.Text="Метки: "..lastCount; task.wait(1) end end)
-print("ECLIPSE CRIMINAL V1.5 loaded")
+print("ECLIPSE CRIMINAL V1.6 loaded")
