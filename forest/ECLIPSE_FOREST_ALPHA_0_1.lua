@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.25.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.26.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.25.0-ALPHA"
+local VERSION = "0.26.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -15,7 +15,7 @@ local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
 local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,fuelFarm=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
-state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.cfg.optimize=false;state.cfg.rarityESP=false;state.cfg.recover=true;state.cfg.eatAt=45;state.cfg.healAt=45;state.cfg.fireAt=30
+state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.cfg.optimize=false;state.cfg.rarityESP=false;state.cfg.recover=true;state.cfg.eatAt=70;state.cfg.healAt=70;state.cfg.fireAt=30
 state.survival={busy=false,eaten=0,healed=0,fueled=0,cooked=0,cookDelivered=0,fuelDelivered=0,status="ожидание",hunger=-1,health=-1,fire=-1,errors=0}
 state.perf={fpsMin=0,fpsAvg=0,itemsPerMin=0,frames=0,recoveries=0};state.recovery={}
 state.stop=function() state.alive=false;for _,connection in ipairs(state.conns) do pcall(function() connection:Disconnect() end) end;if state.gui then pcall(function() state.gui:Destroy() end) end end
@@ -201,8 +201,8 @@ toggle(farm,"pickup","Автофарм всех ресурсов")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
 statusRow(farm,"— ВЫЖИВАНИЕ —")
-toggle(farm,"autoEat","Автоеда • голод ≤45%")
-toggle(farm,"autoHeal","Автолечение • HP ≤45%")
+toggle(farm,"autoEat","Автоеда • сытость ≤70%")
+toggle(farm,"autoHeal","Автолечение • HP ≤70%")
 toggle(farm,"autoFire","Автокостёр • топливо ≤30%")
 toggle(farm,"autoCook","Автоготовка мяса")
 state.survivalLabel=statusRow(farm,"Выживание: выключено")
@@ -504,7 +504,7 @@ local function rebuildMetalQueue(items,r)
  metalStats.queue=#metalQueue
 end
 local function pickup()
- if state.survival.busy or state.navBusy then return false end
+ if state.survival.busy or state.navBusy or pending.consume then return false end
  if not farmActive() then return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
  if pending.loot then
@@ -657,7 +657,7 @@ local function health(o)
  if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v.Value end
 end
 local function chop()
- if state.survival.busy or state.navBusy then return false end
+ if state.survival.busy or state.navBusy or pending.consume then return false end
  if not state.cfg.chop then chopStatus="выключено";return false end
  if pending.chop then chopStatus="ожидание ответа";return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
@@ -786,7 +786,7 @@ local function waitDecrease(bag,before,limit)
  return type(n)=="number" and n<before,n
 end
 local function unload()
- if state.survival.busy or state.navBusy then return false end
+ if state.survival.busy or state.navBusy or pending.consume then return false end
  if not manualUnload then unloadBag=nil;unloadStatus="выключена";return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or pending.loot or pending.chop or pending.unload or os.clock()<nextUnload then return false end
  local bag=unloadBag
@@ -1278,7 +1278,7 @@ do
  local function idle()
   return state.alive and not bring.active and not unloading and not manualUnload and not (state.chestNav and state.chestNav.busy) and not state.navBusy
  end
- local function pendingActions() return pending.loot or pending.chop or pending.unload end
+ local function pendingActions() return pending.loot or pending.chop or pending.unload or pending.consume end
  local function numberField(o,key)
   if not o then return nil end
   local v=o:GetAttribute(key)
@@ -1299,17 +1299,48 @@ do
    end
   end
  end
+ local function fillPercent(bar)
+  if not bar or not bar:IsA("GuiObject") then return nil end
+  if bar.Size.X.Scale>=0 and bar.Size.X.Scale<=1 and bar.Size.X.Offset==0 and bar.Parent and bar.Parent:IsA("GuiObject") then return bar.Size.X.Scale*100 end
+  if bar.Parent and bar.Parent:IsA("GuiObject") and bar.Parent.AbsoluteSize.X>0 then return math.clamp(bar.AbsoluteSize.X/bar.Parent.AbsoluteSize.X*100,0,100) end
+ end
  local function hunger()
+  local pg=player:FindFirstChild("PlayerGui")
+  local ui=pg and pg:FindFirstChild("Interface")
+  local bars=ui and ui:FindFirstChild("StatBars")
+  local hb=bars and bars:FindFirstChild("HungerBar")
+  local bar=hb and hb:FindFirstChild("Bar")
+  local raw=numberField(player,"Hunger")
+  local cap=numberField(player,"MaxHunger") or numberField(player,"HungerMax")
+  if raw and cap and cap>0 then state.survival.hungerSource="Hunger/MaxHunger";return math.clamp(raw/cap*100,0,100) end
+  local gui=fillPercent(bar)
+  if gui~=nil then state.survival.hungerSource="Interface.StatBars.HungerBar.Bar";return gui end
+  if raw and raw>=0 and raw<=200 then state.survival.hungerSource="Hunger/200 (community reference)";return raw/2 end
   local objects={player}
   if player.Character then objects[#objects+1]=player.Character end
   for _,name in ipairs({"Stats","Survival","Data","PlayerStats"}) do local folder=player:FindFirstChild(name);if folder then objects[#objects+1]=folder end end
-  return percentage(objects,{"HungerPercent","Hunger","CurrentHunger","Food","Satiety"},{"MaxHunger","HungerMax","HungerCapacity","MaxFood","MaxSatiety"})
+  local value,source=percentage(objects,{"HungerPercent","Hunger","CurrentHunger","Food","Satiety"},{"MaxHunger","HungerMax","HungerCapacity","MaxFood","MaxSatiety"});state.survival.hungerSource=source or "unavailable";return value
  end
  local function firePercent(fire)
   if not fire then return nil end
   local objects={fire};local p=part(fire);if p and p~=fire then objects[#objects+1]=p end
   for _,name in ipairs({"Stats","Values","Configuration"}) do local o=fire:FindFirstChild(name);if o then objects[#objects+1]=o end end
-  return percentage(objects,{"FuelPercent","FirePercent","Fuel","CurrentFuel","FuelAmount","FireFuel"},{"MaxFuel","FuelCapacity","FuelMax","MaxFireFuel"})
+  local value,source=percentage(objects,{"FuelPercent","FirePercent","Fuel","CurrentFuel","FuelAmount","FireFuel","FuelRemaining"},{"MaxFuel","FuelCapacity","FuelMax","MaxFireFuel"})
+  if value~=nil then state.survival.fireSource=source;return value end
+  for _,v in ipairs(fire:GetDescendants()) do
+   if v:IsA("GuiObject") then
+    local n=v.Name:lower()
+    if n=="fill" or n=="fillframe" or n=="bar" or n=="fuelbar" or n=="healthfill" then
+     local p=v.Parent;local context=""
+     while p and p~=fire do context=context.." "..p.Name:lower();p=p.Parent end
+     if contains(context,"health") or contains(context,"fuel") or contains(context,"fire") then
+      local x=fillPercent(v);if x~=nil then state.survival.fireSource=v:GetFullName();return x end
+     end
+    end
+   end
+  end
+  state.survival.fireSource="unavailable"
+  return nil
  end
  local function hp()
   local h=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -1322,13 +1353,13 @@ do
  local function foodSafe(o)
   local n=o.Name:lower()
   if contains(n,"poison") or contains(n,"rotten") or contains(n,"mushroom") or rawFood(o) then return false end
-  return itemKind(o)=="Food" and (contains(n,"cooked") or contains(n,"stew") or contains(n,"sandwich") or n=="carrot" or n=="apple" or n=="berry" or n=="berries" or n=="corn" or n=="pumpkin" or n=="cake")
+  return (itemKind(o)=="Food" or (type(o:GetAttribute("RestoreHunger"))=="number" and o:GetAttribute("RestoreHunger")>0)) and (contains(n,"cooked") or contains(n,"stew") or contains(n,"sandwich") or n=="carrot" or n=="apple" or n=="berry" or n=="berries" or n=="corn" or n=="pumpkin" or n=="cake")
  end
  local function healItem(o)
   local n=o.Name:lower();return n=="bandage" or n=="medkit" or n=="medical kit" or n=="med kit"
  end
  local function fuelItem(o)
-  local n=o.Name:lower();return n=="log" or n=="wood" or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" or n=="gas canister"
+  local n=o.Name:lower();local v=o:GetAttribute("BurnFuel");return v==true or (type(v)=="number" and v>0) or n=="log" or n=="wood" or n=="chair" or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" or n=="gas canister"
  end
  local cooldowns=setmetatable({},{__mode="k"})
  local function itemsNear(center,limit,predicate)
@@ -1364,6 +1395,27 @@ do
  end
  local function activateConsumable(mode,read,predicate,before)
   local char=player.Character;local r=root();if not char or not r then return false end
+  local consume=RS:FindFirstChild("RequestConsumeItem",true)
+  local candidate=itemsNear(r.Position,30,predicate)
+  if candidate and consume and consume:IsA("RemoteFunction") then
+   if not state.alive or not state.cfg[mode=="eat" and "autoEat" or "autoHeal"] then return false end
+   cooldowns[candidate]=os.clock()+8
+   state.survival.method="RequestConsumeItem:"..candidate.Name
+   local ok,result=bounded("consume",function() return consume:InvokeServer(candidate) end)
+   state.survival.lastResult=tostring(result):sub(1,160)
+   local deadline=os.clock()+3
+   while state.alive and os.clock()<deadline do
+    local v=read()
+    if v and v>before+.5 then
+     if mode=="eat" then state.survival.eaten=state.survival.eaten+1 else state.survival.healed=state.survival.healed+1 end
+     state.survival.status="восстановление подтверждено";event("survival_"..mode,before.." -> "..v);return true
+    end
+    task.wait(.1)
+   end
+   if pending.consume then state.survival.status="ожидание ответа RequestConsumeItem";return false end
+   state.survival.status=ok and "сервер не подтвердил использование" or "ошибка использования: "..tostring(result):sub(1,80)
+   return false
+  end
   local item,tool=nil,nil
   for _,o in ipairs(char:GetChildren()) do if o:IsA("Tool") and predicate(o) then tool=o;item=o;break end end
   local prompt=nil
@@ -1421,7 +1473,9 @@ do
   local item=itemsNear(p.Position,1200,predicate)
   if not item then state.survival.status=mode=="fuel" and "топливо не найдено" or "сырое мясо не найдено";return false end
   local oldName=item.Name;cooldowns[item]=os.clock()+20
-  local target=p.Position+Vector3.new(0,p.Size.Y/2+1.2,0)
+  local cookedBefore={}
+  if mode=="cook" then local folder=workspace:FindFirstChild("Items");if folder then for _,v in ipairs(folder:GetChildren()) do if contains(v.Name:lower(),"cooked") then cookedBefore[v]=true end end end end
+  local target=fire:IsA("Model") and fire:GetPivot().Position or p.Position
   if not deliver(item,target,mode=="fuel" and "autoFire" or "autoCook") then return false end
   if mode=="fuel" then state.survival.fuelDelivered=state.survival.fuelDelivered+1 else state.survival.cookDelivered=state.survival.cookDelivered+1 end
   local deadline=os.clock()+4
@@ -1429,8 +1483,16 @@ do
    if mode=="fuel" then
     local after=firePercent(fire)
     if after and before and after>before+.1 then state.survival.fueled=state.survival.fueled+1;event("survival_fuel",oldName.." | "..before.." -> "..after);state.survival.status="огонь пополнен";return true end
-   elseif item:IsDescendantOf(workspace) and contains(item.Name:lower(),"cooked") and item.Name~=oldName then
-    state.survival.cooked=state.survival.cooked+1;event("survival_cook",item.Name);state.survival.status="мясо приготовлено";return true
+   elseif mode=="cook" then
+    local cooked=nil
+    if item:IsDescendantOf(workspace) and contains(item.Name:lower(),"cooked") and item.Name~=oldName then cooked=item
+    elseif not item:IsDescendantOf(workspace) then
+     local folder=workspace:FindFirstChild("Items")
+     if folder then for _,v in ipairs(folder:GetChildren()) do
+      if not cookedBefore[v] and contains(v.Name:lower(),"cooked") then local q=part(v);if q and (q.Position-target).Magnitude<15 then cooked=v;break end end
+     end end
+    end
+    if cooked then state.survival.cooked=state.survival.cooked+1;event("survival_cook",cooked.Name);state.survival.status="мясо приготовлено";return true end
    end
    task.wait(.15)
   end
@@ -1448,10 +1510,10 @@ do
   if state.cfg.autoHeal and h and h>0 and h<=state.cfg.healAt and os.clock()>=nextMode.heal then mode="heal"
   elseif state.cfg.autoEat and food and food<=state.cfg.eatAt and os.clock()>=nextMode.eat then mode="eat"
   elseif state.cfg.autoFire and f and f<=state.cfg.fireAt and os.clock()>=nextMode.fuel then mode="fuel"
-  elseif state.cfg.autoCook and fire and f and f>0 and os.clock()>=nextMode.cook then mode="cook" end
+  elseif state.cfg.autoCook and fire and (f==nil or f>0) and os.clock()>=nextMode.cook then mode="cook" end
   if not mode then
    if state.cfg.autoEat and food==nil then state.survival.status="голод: API не найден"
-   elseif (state.cfg.autoFire or state.cfg.autoCook) and f==nil then state.survival.status="топливо: API не найден"
+   elseif state.cfg.autoFire and f==nil then state.survival.status="топливо: API не найден"
    else state.survival.status="ожидание порога" end
    return false
   end
@@ -1609,7 +1671,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=25,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=26,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1621,6 +1683,12 @@ row(diag,"Копировать отчёт JSON",function()
   local close=button(box,"Закрыть",UDim2.new(1,-75,0,0),UDim2.fromOffset(75,27),function() box:Destroy() end)
   notify("Выдели и скопируй отчёт вручную",C.muted)
  end
+end)
+row(diag,"Диагностика выживания",function()
+ local p=player:GetAttributes();local attrs={};for k,v in pairs(p) do if type(v)=="number" or type(v)=="boolean" then attrs[k]=v end end
+ local fire=state.findCamp and state.findCamp();local fa={};if fire then for k,v in pairs(fire:GetAttributes()) do if type(v)=="number" or type(v)=="boolean" then fa[k]=v end end end
+ local remotes={};for _,o in ipairs(RS:GetDescendants()) do if o:IsA("RemoteFunction") or o:IsA("RemoteEvent") then local n=o.Name:lower();if contains(n,"consume") or contains(n,"heal") or contains(n,"cook") or contains(n,"fuel") then remotes[#remotes+1]=o.Name..":"..o.ClassName end end end
+ state.survival.probe={player=attrs,fire=fa,remotes=remotes};notify("Диагностика выживания готова — скопируй JSON",C.green)
 end)
 row(diag,"Диагностика разгрузки",function()
  local list=dropRemotes();findUnstore();event("unload_probe","remotes="..#list.." gui="..#(unloadInfo.guiCandidates or {}));notify("Диагностика готова — скопируй JSON",C.green)
