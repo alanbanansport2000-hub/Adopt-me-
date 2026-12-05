@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.9.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.10.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.9.0-ALPHA"
+local VERSION = "0.10.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -166,7 +166,7 @@ toggle(farm,"autoUnload","Авторазгрузка")
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
-state.cfg.bringRadius=2000
+state.cfg.bringRadius=1200
 statusRow(bringPage,"Категории • листай вправо")
 order=order+1
 local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
@@ -190,6 +190,13 @@ for i,m in ipairs(bringModes) do
  b.LayoutOrder=i;chipButtons[key]=b
 end
 paintChips()
+local bringRadiusButton
+bringRadiusButton=row(bringPage,"Радиус: 1200 studs",function()
+ if state.bring and state.bring.active then return false end
+ local steps={[100]=200,[200]=400,[400]=600,[600]=800,[800]=1000,[1000]=1200,[1200]=100}
+ state.cfg.bringRadius=steps[state.cfg.bringRadius] or 1200
+ bringRadiusButton.Text="Радиус: "..state.cfg.bringRadius.." studs"
+end)
 local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",function() if bringAction then bringAction() end end)
 bringButton.BackgroundColor3=C.accent
 local farmStatus=statusRow(farm,"Мешок: —")
@@ -199,8 +206,8 @@ local unloadLabel=statusRow(farm,"Разгрузка: выключена")
 local foodLabel=statusRow(farm,"Еда: 0")
 local bringLabel=statusRow(bringPage,"Притягивание: ожидание")
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
-statusRow(bringPage,"Без кустов • без мешка • 2000 studs")
-statusRow(bringPage,"* Только загруженные объекты")
+statusRow(bringPage,"Без кустов • без мешка")
+
 state.cfg.foodRadius=600;state.cfg.treeRadius=600;state.cfg.lootOther=true
 local function register(obj)
  local items=workspace:FindFirstChild("Items")
@@ -588,7 +595,7 @@ local function unload()
  return true
 end
 -- Reject vegetation by names, descendants, tags and growth metadata before checking portability.
-local blockedWords={"bush","shrub","foliage","sapling","grass","flower","tree","stump","chest","lost child","missing child","campfire","ground","terrain","decoration","scenery","rock formation","plant","crop","mushroom patch","vegetation","fern","thicket"}
+local blockedWords={"bush","berrybush","berry bush","berry shrub","bushberry","bushes","bramble","hedge","foliagecluster","shrub","foliage","sapling","grass","flower","tree","stump","chest","lost child","missing child","campfire","ground","terrain","decoration","scenery","rock formation","plant","crop","mushroom patch","vegetation","fern","thicket"}
 local plantFields={"IsPlant","IsBush","IsCrop","IsVegetation","IsHarvestable","Harvestable","GrowthStage","GrowthTime","GrowthProgress","BerryCount","BerriesRemaining","RegrowTime","RegrowthTime","HarvestCount","PlantType"}
 local portableNames={}
 for _,category in ipairs({"resource","food","rare"}) do for _,name in ipairs(names[category]) do portableNames[name]=true end end
@@ -611,6 +618,10 @@ local function plantMetadata(o)
 end
 local function vegetation(o,deep)
  if blockedName(o.Name) or plantMetadata(o) then return true end
+ -- Ambiguous berry models can be harvestable bushes under an item-like name.
+ local n=o.Name:lower()
+ if contains(n,"berry") or contains(n,"berries") then return true end
+ if o:IsA("Model") and (o:FindFirstChild("Leaves",true) or o:FindFirstChild("Branches",true) or o:FindFirstChild("Trunk",true)) then return true end
  if not deep then return false end
  local leaf,stem=false,false
  for _,child in ipairs(o:GetDescendants()) do
@@ -642,8 +653,8 @@ local function movable(o,items,deep)
   for _,v in ipairs(o:GetDescendants()) do if v:IsA("BasePart") and v.Anchored then return nil,"anchored_child" end end
  end
  local known=portableNames[n] or o:IsA("Tool")
- -- Generic Food/ItemType metadata is not enough to treat a bush as portable.
- if not known and not explicit then return nil,"no_portable_evidence" end
+ -- Unknown models remain excluded, even if they advertise generic pickup flags.
+ if not known and (o:IsA("Model") or not explicit) then return nil,"no_portable_evidence" end
  local k=itemKind(o);local selected=state.cfg.bringFilters
  if not selected.All and not selected[k] then return nil,"filtered" end
  return p,k
@@ -651,7 +662,7 @@ end
 local function skip(reason)
  bring.skipped=bring.skipped+1;bring.reasons[reason]=(bring.reasons[reason] or 0)+1
 end
--- Move eligible loaded items within 2000 studs into concentric rings.
+-- Move eligible loaded items within the selected radius into concentric rings.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false
@@ -674,7 +685,7 @@ bringAction=function()
    local radius=state.cfg.bringRadius
    for _,o in ipairs(items:GetChildren()) do
     local rawPart=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
-    if rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_2000")
+    if rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_radius")
     else
      local p,k=movable(o,items,true)
      if p then
@@ -685,50 +696,61 @@ bringAction=function()
    end
    table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.width~=b.width then return a.width>b.width end;return a.distance<b.distance end)
    bring.total=#queue;event("bring_start","eligible="..#queue.." filter="..bring.filter)
-   -- Size-aware concentric rings: keep the player's immediate space clear.
-   local ringRadius=9
-   local ringWidth=0
-   local usedAngle=0
+   -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
+   local rings={}
+   local ringRadius=10
+   local idx=1
    local orientation=math.atan2(r.CFrame.LookVector.Z,r.CFrame.LookVector.X)
-   local function nextSlot(width)
-    local arc=2*math.asin(math.clamp((width+1.2)/(2*ringRadius),0,.98))
-    if usedAngle+arc>math.pi*2 then
-     ringRadius=ringRadius+math.max(ringWidth,width)+2
-     ringWidth=0;usedAngle=0
-     orientation=orientation+.35
-     arc=2*math.asin(math.clamp((width+1.2)/(2*ringRadius),0,.98))
+   while idx<=#queue do
+    local members={};local arcSum=0;local maxWidth=0
+    while idx<=#queue do
+     local entry=queue[idx]
+     local arc=2*math.asin(math.clamp((entry.width+1.5)/(2*ringRadius),0,.98))
+     if #members>0 and arcSum+arc>math.pi*2 then break end
+     members[#members+1]={entry=entry,arc=arc}
+     arcSum=arcSum+arc;maxWidth=math.max(maxWidth,entry.width);idx=idx+1
     end
-    local angle=orientation+usedAngle+arc/2
-    usedAngle=usedAngle+arc;ringWidth=math.max(ringWidth,width)
-    return center+Vector3.new(math.cos(angle)*ringRadius,0,math.sin(angle)*ringRadius)
+    local gap=math.max(0,(math.pi*2-arcSum)/#members)
+    local angle=orientation+#rings*.37
+    for _,member in ipairs(members) do
+     local mid=angle+member.arc/2
+     member.entry.offset=Vector3.new(math.cos(mid)*ringRadius,0,math.sin(mid)*ringRadius)
+     angle=angle+member.arc+gap
+    end
+    rings[#rings+1]={count=#members,radius=ringRadius}
+    local nextWidth=idx<=#queue and queue[idx].width or maxWidth
+    ringRadius=ringRadius+(maxWidth+nextWidth)/2+2.5
    end
+   bring.rings=rings
    local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={items,player.Character}
    local verify={}
    for i,entry in ipairs(queue) do
     if not state.alive or bring.cancel then break end
     local o=entry.object
     local p,reason=movable(o,items,false)
-    if p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_2000" end
+    if p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
     if p then
-     local horizontal=nextSlot(entry.width)
+     local horizontal=center+entry.offset
      bring.attempted=bring.attempted+1;bring.status=string.format("%d/%d",i,#queue)
      local hit=workspace:Raycast(horizontal+Vector3.new(0,15,0),Vector3.new(0,-65,0),params)
      local target=Vector3.new(horizontal.X,hit and (hit.Position.Y+entry.height+.25) or (center.Y+1),horizontal.Z)
      local started=false
+     local moved=false
      local ok,err=pcall(function()
       startDrag:FireServer(o);started=true;RunService.Heartbeat:Wait()
       if not state.alive or bring.cancel or o.Parent~=items then return end
       if o:IsA("Model") then o:PivotTo(o:GetPivot()+target-p.Position)
       else p.CFrame=p.CFrame+target-p.Position end
+      moved=true
      end)
      if started then pcall(function() stopDrag:FireServer(o) end) end
-     if ok then verify[#verify+1]={object=o,target=target} else bring.errors=bring.errors+1;event("bring_error",tostring(err):sub(1,120)) end
+     if ok and moved then verify[#verify+1]={object=o,target=target} elseif not ok then bring.errors=bring.errors+1;event("bring_error",tostring(err):sub(1,120)) end
      -- The next item starts on the next heartbeat; no fixed per-item sleep.
     else skip(reason) end
     if i%32==0 then RunService.Heartbeat:Wait() end
    end
    task.wait(.25)
-   for _,v in ipairs(verify) do local q=v.object.Parent==items and part(v.object);if q and (q.Position-v.target).Magnitude<16 then bring.observed=bring.observed+1 else bring.unconfirmed=bring.unconfirmed+1 end end
+   for _,v in ipairs(verify) do local q=v.object.Parent==items and part(v.object);if q and (Vector3.new(q.Position.X,0,q.Position.Z)-Vector3.new(v.target.X,0,v.target.Z)).Magnitude<4 then bring.observed=bring.observed+1 else bring.unconfirmed=bring.unconfirmed+1 end end
    bring.status=bring.cancel and "остановлено" or "завершено"
    event("bring_end",string.format("observed=%d unconfirmed=%d errors=%d",bring.observed,bring.unconfirmed,bring.errors))
    return true
@@ -743,7 +765,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=9,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=10,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
