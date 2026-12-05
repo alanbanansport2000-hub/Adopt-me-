@@ -346,7 +346,7 @@ end
 local espInfo={candidates=0,labels=0,highlights=0,limit=96}
 local lastEspScan=0
 local function draw()
- local enabled=false;for k in pairs(cats) do if state.cfg[k] then enabled=true;break end end
+ local enabled=state.cfg.rarityESP;for k in pairs(cats) do if state.cfg[k] then enabled=true;break end end
  if not enabled then for o in pairs(state.marks) do unmark(o) end;espInfo.candidates=0;espInfo.labels=0;espInfo.highlights=0;return false end
  local r=root();if not r then return false end
  local items=workspace:FindFirstChild("Items")
@@ -354,7 +354,7 @@ local function draw()
  local candidates={};local keep={}
  for o,k in pairs(state.cache) do
   if not o:IsDescendantOf(workspace) then state.cache[o]=nil;unmark(o)
-  elseif state.cfg[k] then
+  elseif state.cfg[k] or (k=="chest" and state.cfg.rarityESP) then
    local p=part(o)
    if p then local d=(p.Position-r.Position).Magnitude;if d<=state.cfg.range then candidates[#candidates+1]={o=o,k=k,p=p,d=d,priority=(k=="child" or k=="chest" or k=="rare") and 0 or 1} end end
   end
@@ -1257,8 +1257,9 @@ do
  end
  state.findCamp=getCamp
  local function idle()
-  return state.alive and not bring.active and not unloading and not manualUnload and not pending.loot and not pending.chop and not pending.unload and not (state.chestNav and state.chestNav.busy) and not state.navBusy
+  return state.alive and not bring.active and not unloading and not manualUnload and not (state.chestNav and state.chestNav.busy) and not state.navBusy
  end
+ local function pendingActions() return pending.loot or pending.chop or pending.unload end
  local function numberField(o,key)
   if not o then return nil end
   local v=o:GetAttribute(key)
@@ -1377,14 +1378,14 @@ do
   end
   state.survival.status="использование не подтверждено";return false
  end
- local function deliver(o,target)
+ local function deliver(o,target,flag)
   local start=remote("RequestStartDraggingItem");local stop=remote("StopDraggingItem")
   if not start or not stop or not start:IsA("RemoteEvent") or not stop:IsA("RemoteEvent") then state.survival.status="API переноски отсутствует";return false end
   local started=false
   local ok,result=pcall(function()
-   if not state.alive or not o:IsDescendantOf(workspace) then return false end
+   if not state.alive or not state.cfg[flag] or not o:IsDescendantOf(workspace) then return false end
    start:FireServer(o);started=true;RunService.Heartbeat:Wait()
-   if not state.alive or not o:IsDescendantOf(workspace) then return false end
+   if not state.alive or not state.cfg[flag] or not o:IsDescendantOf(workspace) then return false end
    local p=part(o);if not p or p.Anchored then return false end
    if o:IsA("Model") then o:PivotTo(o:GetPivot()+target-p.Position) else p.CFrame=p.CFrame+target-p.Position end
    return true
@@ -1402,7 +1403,7 @@ do
   if not item then state.survival.status=mode=="fuel" and "топливо не найдено" or "сырое мясо не найдено";return false end
   local oldName=item.Name;cooldowns[item]=os.clock()+20
   local target=p.Position+Vector3.new(0,p.Size.Y/2+1.2,0)
-  if not deliver(item,target) then return false end
+  if not deliver(item,target,mode=="fuel" and "autoFire" or "autoCook") then return false end
   if mode=="fuel" then state.survival.fuelDelivered=state.survival.fuelDelivered+1 else state.survival.cookDelivered=state.survival.cookDelivered+1 end
   local deadline=os.clock()+4
   while state.alive and os.clock()<deadline do
@@ -1435,8 +1436,14 @@ do
    else state.survival.status="ожидание порога" end
    return false
   end
-  state.survival.busy=true;state.survival.status=mode
+  state.survival.busy=true;state.survival.status="очередь "..mode
   local ok,result=guard("survival_"..mode,function()
+   local deadline=os.clock()+4.5
+   while state.alive and pendingActions() and os.clock()<deadline do RunService.Heartbeat:Wait() end
+   if not state.alive or pendingActions() then state.survival.status="ожидание предыдущего запроса";return false end
+   local flag=({eat="autoEat",heal="autoHeal",fuel="autoFire",cook="autoCook"})[mode]
+   if not state.cfg[flag] then return false end
+   state.survival.status=mode
    if mode=="heal" then return activateConsumable(mode,hp,healItem,h)
    elseif mode=="eat" then return activateConsumable(mode,hunger,foodSafe,food)
    else return deliverCamp(mode,fire,f) end
@@ -1454,6 +1461,9 @@ do
   state.navBusy=true;state.navCancel=false
   task.spawn(function()
    guard("navigate_"..kind,function()
+    local deadline=os.clock()+4.5
+    while state.alive and not state.navCancel and pendingActions() and os.clock()<deadline do RunService.Heartbeat:Wait() end
+    if not state.alive or state.navCancel or pendingActions() then notify("Предыдущее действие не завершено",C.muted);return false end
     local r=root();local char=player.Character;if not r or not char then return false end
     local target=nil
     if kind=="saved" then
@@ -1564,7 +1574,7 @@ do
   if bring.active or unloading or state.navBusy or state.survival.busy or (state.chestNav and state.chestNav.busy) then return false end
   local data=read();if not data then if explicit then notify("Нет сохранённых настроек",C.muted) end;return false end
   for _,k in ipairs(bools) do if type(data[k])=="boolean" and (explicit or not automation[k]) then state.cfg[k]=data[k] end end
-  if type(data.bringRadius)=="number" then state.cfg.bringRadius=math.clamp(math.floor(data.bringRadius),0,10000) end
+  if type(data.bringRadius)=="number" then local allowedRadius={[0]=true,[100]=true,[300]=true,[600]=true,[1200]=true,[2500]=true,[5000]=true,[7500]=true,[10000]=true};if allowedRadius[data.bringRadius] then state.cfg.bringRadius=data.bringRadius end end
   if type(data.bringFilters)=="table" then
    local f={};for k,v in pairs(data.bringFilters) do if allowed[k] and v==true then f[k]=true end end
    if next(f)==nil or f.All then f={All=true} end;state.cfg.bringFilters=f
@@ -1636,7 +1646,7 @@ local function gated(name,period,active,fn)
   end
  end)
 end
-local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
+local function espActive() if state.cfg.rarityESP then return true end;for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
 gated("survival",.4,function() return state.cfg.autoEat or state.cfg.autoHeal or state.cfg.autoFire or state.cfg.autoCook end,state.survivalTick)
 loop("optimization",.7,state.optimizeTick)
@@ -1696,4 +1706,4 @@ function state.stop()
 end
 pcall(function() state.loadSettings(false) end)
 task.spawn(function() guard("initial_scan",rescan);if state.alive then notify("ECLIPSE FOREST • готово",C.green) end end)
-event("start","standalone alpha; features off by default")
+event("start","standalone alpha; automation off at startup; saved visual preferences restored if available")
