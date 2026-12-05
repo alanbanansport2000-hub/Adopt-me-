@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.15.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.16.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.15.0-ALPHA"
+local VERSION = "0.16.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,7 +13,7 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
-local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,autoUnload=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
+local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,anyFoodFarm=false,scrapFarm=false,autoUnload=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
 local C = {base=Color3.fromRGB(17,20,31),panel=Color3.fromRGB(28,34,49),ink=Color3.fromRGB(232,239,252),muted=Color3.fromRGB(150,163,190),accent=Color3.fromRGB(106,118,255),green=Color3.fromRGB(73,211,158),red=Color3.fromRGB(255,102,113)}
 local cats = {chest=Color3.fromRGB(250,190,64),resource=Color3.fromRGB(105,210,244),food=Color3.fromRGB(126,227,107),enemy=C.red,child=Color3.fromRGB(236,125,245),tree=Color3.fromRGB(92,181,115),rare=Color3.fromRGB(180,141,255),other=Color3.fromRGB(220,220,220)}
@@ -86,13 +86,14 @@ local function connect(signal,fn)
 end
 local parent=player:WaitForChild("PlayerGui")
 if type(gethui)=="function" then local ok,p=pcall(gethui);if ok and p then parent=p end end
+local oldGui=parent:FindFirstChild("EclipseForest");if oldGui then oldGui:Destroy() end
 local gui=new("ScreenGui",parent,{Name="EclipseForest",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=80})
-local panel=new("Frame",gui,{BackgroundColor3=C.base,BorderSizePixel=0,Size=UDim2.fromOffset(330,360),Position=UDim2.new(.5,-165,.5,-180),ClipsDescendants=true});round(panel,14)
+local panel=new("Frame",gui,{BackgroundColor3=C.base,BorderSizePixel=0,Size=UDim2.fromOffset(330,420),Position=UDim2.new(.5,-165,.5,-210),ClipsDescendants=true});round(panel,14)
 new("UIStroke",panel,{Color=C.accent,Transparency=.55,Thickness=1})
 local scale=new("UIScale",panel,{Scale=1})
 local function fit()
  local cam=workspace.CurrentCamera
- if cam then local v=cam.ViewportSize;scale.Scale=math.min(1,math.max(.55,math.min((v.X-20)/330,(v.Y-20)/360))) end
+ if cam then local v=cam.ViewportSize;scale.Scale=math.min(1,math.max(.55,math.min((v.X-20)/330,(v.Y-20)/420))) end
 end
 fit()
 local function label(p,text,size,pos,sz,col)
@@ -108,19 +109,22 @@ button(panel,"—",UDim2.fromOffset(290,9),UDim2.fromOffset(30,30),function() pa
 local orb=button(gui,"E",UDim2.new(0,10,.5,-21),UDim2.fromOffset(42,42),function() panel.Visible=not panel.Visible end);orb.BackgroundColor3=C.accent
 local hud=label(panel,"Инициализация",11,UDim2.fromOffset(12,50),UDim2.fromOffset(310,17),C.green)
 local bar=new("Frame",panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(10,73),Size=UDim2.fromOffset(310,30)})
-local content=new("Frame",panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(10,108),Size=UDim2.fromOffset(310,212)})
+local content=new("Frame",panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(10,108),Size=UDim2.fromOffset(310,272)})
 local pages,tabButtons={},{}
 local function tab(name,x)
- local page=new("ScrollingFrame",content,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,Visible=false})
+ local page=new("ScrollingFrame",content,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollingEnabled=true,ScrollBarThickness=5,Visible=false})
  local layout=new("UIListLayout",page,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+ local function updateCanvas() page.CanvasSize=UDim2.fromOffset(0,layout.AbsoluteContentSize.Y+8) end
+ connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"),updateCanvas)
+ connect(page:GetPropertyChangedSignal("Visible"),function() if page.Visible then task.defer(updateCanvas) end end)
  pages[name]=page
  tabButtons[name]=button(bar,name,UDim2.fromOffset(x,0),UDim2.fromOffset(74,29),function()
   for k,v in pairs(pages) do v.Visible=k==name;tabButtons[k].BackgroundColor3=k==name and C.accent or C.panel end
  end)
  return page
 end
-local farm=tab("Фарм",0);local esp=tab("ESP",78);local bringPage=tab("Притяг",156);local diag=tab("Логи",234)
-pages["Фарм"].Visible=true;tabButtons["Фарм"].BackgroundColor3=C.accent
+local esp=tab("ESP",0);local farm=tab("Автофарм",78);local bringPage=tab("Притяг",156);local diag=tab("Логи",234)
+pages["ESP"].Visible=true;tabButtons["ESP"].BackgroundColor3=C.accent
 local order=0
 local function row(p,txt,cb)
  order=order+1;local b=button(p,txt,UDim2.new(),UDim2.new(1,-4,0,31),cb);b.LayoutOrder=order;return b
@@ -159,17 +163,18 @@ lightBtn=row(esp,"Полная яркость · ВЫКЛ",function()
  else restoreLight() end
  lightBtn.Text="Полная яркость · "..(state.cfg.light and "ВКЛ" or "ВЫКЛ")
 end)
-toggle(farm,"pickup","Автофарм всех ресурсов")
 toggle(farm,"chop","Автофарм деревьев")
-toggle(farm,"foodFarm","Автофарм еды")
 toggle(farm,"scrapFarm","Автофарм металла")
+toggle(farm,"foodFarm","Автофарм еды")
+toggle(farm,"anyFoodFarm","Автофарм любой еды")
+toggle(farm,"pickup","Автофарм всех ресурсов")
 toggle(farm,"autoUnload","Авторазгрузка полного мешка")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
-state.cfg.bringRadius=1200
+state.cfg.bringRadius=10000
 statusRow(bringPage,"Категории • листай вправо")
 order=order+1
 local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
@@ -194,10 +199,10 @@ for i,m in ipairs(bringModes) do
 end
 paintChips()
 local bringRadiusButton
-bringRadiusButton=row(bringPage,"Радиус: 1200 studs",function()
+bringRadiusButton=row(bringPage,"Радиус: 10000 studs",function()
  if state.bring and state.bring.active then return false end
- local steps={[100]=200,[200]=400,[400]=600,[600]=800,[800]=1000,[1000]=1200,[1200]=100}
- state.cfg.bringRadius=steps[state.cfg.bringRadius] or 1200
+ local steps={[100]=300,[300]=600,[600]=1200,[1200]=2500,[2500]=5000,[5000]=7500,[7500]=10000,[10000]=100}
+ state.cfg.bringRadius=steps[state.cfg.bringRadius] or 10000
  bringRadiusButton.Text="Радиус: "..state.cfg.bringRadius.." studs"
 end)
 local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",function() if bringAction then bringAction() end end)
@@ -372,18 +377,27 @@ local queueAt=0
 local queueOrigin=nil
 local queueIndex=1
 local metalStats={batchSize=3,batches=0,lastMs=0,lastConfirmed=0,queue=0}
-local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.scrapFarm end
+local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.anyFoodFarm or state.cfg.scrapFarm end
+local function extraFood(o)
+ for _,key in ipairs({"Food","HungerRestore","Hunger","FoodValue","HungerValue","Edible","IsFood","Nutrition","RestoreHunger"}) do
+  local v=o:GetAttribute(key);if v==true or (type(v)=="number" and v>0) then return true end
+ end
+ local n=o.Name:lower()
+ for _,word in ipairs({"soup","pie","bread","egg","banana","potato","onion","tomato","cookie","pizza","candy","chocolate","mushroom","cooked","sandwich","meal","fruit","vegetable","chili","chilli"}) do if contains(n,word) then return true end end
+ return false
+end
 local function eligibleKind(o,k)
  local n=o.Name:lower()
  if contains(n,"bush") or contains(n,"shrub") or contains(n,"plant") or contains(n,"chest") or contains(n,"lost child") then return false end
- return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or (state.cfg.foodFarm and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
+ return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or ((state.cfg.foodFarm or state.cfg.anyFoodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
 end
 local queueMode=""
-local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm) end
+local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.anyFoodFarm)..tostring(state.cfg.scrapFarm) end
 local function rebuildMetalQueue(items,r)
  metalQueue={};queueFolder=items;queueAt=os.clock();queueOrigin=r.Position;queueIndex=1;queueMode=modeSignature()
  for _,o in ipairs(items:GetChildren()) do
   local k=itemKind(o)
+  if state.cfg.anyFoodFarm and k=="Other" and extraFood(o) then k="Food" end
   if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and eligibleKind(o,k) and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
    local p=part(o)
    if p and not p.Anchored then
@@ -833,7 +847,7 @@ end
 -- Move eligible loaded items within the selected radius into concentric rings.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
- state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil
+ state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.anyFoodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
  bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
@@ -933,7 +947,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=15,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=16,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -950,9 +964,9 @@ row(diag,"Диагностика разгрузки",function()
  local list=dropRemotes();findUnstore();event("unload_probe","remotes="..#list.." gui="..#(unloadInfo.guiCandidates or {}));notify("Диагностика готова — скопируй JSON",C.green)
 end)
 row(diag,"Сканировать мир повторно",function() task.spawn(function() guard("rescan",rescan) end) end)
-row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil;bring.cancel=true;notify("Автоматизация остановлена",C.green) end)
+row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.anyFoodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil;bring.cancel=true;notify("Автоматизация остановлена",C.green) end)
 local lastLog=statusRow(diag,"Последнее событие: —")
-local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,332),UDim2.fromOffset(305,23),C.muted)
+local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,392),UDim2.fromOffset(305,23),C.muted)
 local drag,origin,initial
 title.Active=true
 connect(title.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=i;origin=i.Position;initial=panel.Position end end)
