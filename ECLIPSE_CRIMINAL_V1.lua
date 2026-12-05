@@ -1,4 +1,4 @@
--- ECLIPSE CRIMINAL V1.0
+-- ECLIPSE CRIMINAL V1.1
 -- Client-side overlay. No third-party loader, token or external requests.
 -- Server NPC immunity and free equipment are NOT implemented.
 local P=game:GetService("Players")
@@ -26,33 +26,33 @@ local C=Color3.fromRGB
 local accent=C(135,177,255)
 local gui=make("ScreenGui",pg,{Name="EclipseCriminalV1",ResetOnSpawn=false,DisplayOrder=90})
 local function corner(o,n) make("UICorner",o,{CornerRadius=UDim.new(0,n or 9)}) end
-local panel=make("Frame",gui,{Size=UDim2.fromOffset(300,350),Position=UDim2.new(.5,-150,.5,-175),BackgroundColor3=C(18,21,30),BorderSizePixel=0,Active=true})
+local panel=make("Frame",gui,{Size=UDim2.fromOffset(236,272),Position=UDim2.new(.5,-118,.5,-136),BackgroundColor3=C(18,21,30),BorderSizePixel=0,Active=true})
 corner(panel,14)
 make("UIStroke",panel,{Color=C(60,76,106),Thickness=1})
-local head=make("Frame",panel,{Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,Active=true})
-make("TextLabel",head,{Size=UDim2.new(1,-60,1,0),Position=UDim2.fromOffset(12,0),BackgroundTransparency=1,Text="ECLIPSE  /  CRIMINAL",TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.GothamBold,TextSize=15,TextColor3=accent})
-local mini=make("TextButton",head,{Size=UDim2.fromOffset(32,30),Position=UDim2.new(1,-40,0,7),Text="—",Font=Enum.Font.GothamBold,TextSize=18,TextColor3=accent,BackgroundColor3=C(32,40,55),AutoButtonColor=true})
+local head=make("Frame",panel,{Size=UDim2.new(1,0,0,38),BackgroundTransparency=1,Active=true})
+make("TextLabel",head,{Size=UDim2.new(1,-60,1,0),Position=UDim2.fromOffset(12,0),BackgroundTransparency=1,Text="ECLIPSE  /  CRIMINAL",TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.GothamBold,TextSize=13,TextColor3=accent})
+local mini=make("TextButton",head,{Size=UDim2.fromOffset(29,27),Position=UDim2.new(1,-35,0,5),Text="—",Font=Enum.Font.GothamBold,TextSize=18,TextColor3=accent,BackgroundColor3=C(32,40,55),AutoButtonColor=true})
 corner(mini)
-local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-16,1,-88),Position=UDim2.fromOffset(8,44),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
-make("UIListLayout",body,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
-local status=make("TextLabel",panel,{Size=UDim2.new(1,-20,0,38),Position=UDim2.new(0,10,1,-40),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.0",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
+local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-12,1,-71),Position=UDim2.fromOffset(6,38),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
+make("UIListLayout",body,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
+local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.1",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
 local seq=0
 local function button(text,fn)
  seq=seq+1
- local b=make("TextButton",body,{Size=UDim2.new(1,-4,0,34),BackgroundColor3=C(32,40,55),TextColor3=C(224,231,245),Font=Enum.Font.GothamMedium,TextSize=13,Text=text,LayoutOrder=seq})
+ local b=make("TextButton",body,{Size=UDim2.new(1,-4,0,29),BackgroundColor3=C(32,40,55),TextColor3=C(224,231,245),Font=Enum.Font.GothamMedium,TextSize=12,Text=text,LayoutOrder=seq})
  corner(b)
  bind(b.Activated,function() local ok,e=pcall(fn,b); if not ok then status.Text="Ошибка: "..tostring(e):sub(1,90) end end)
  return b
 end
 local function section(t)
  seq=seq+1
- make("TextLabel",body,{Size=UDim2.new(1,-4,0,22),BackgroundTransparency=1,Text=t,TextColor3=accent,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=seq})
+ make("TextLabel",body,{Size=UDim2.new(1,-4,0,18),BackgroundTransparency=1,Text=t,TextColor3=accent,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=seq})
 end
 local collapsed=false
 bind(mini.Activated,function()
  collapsed=not collapsed
  body.Visible=not collapsed; status.Visible=not collapsed
- panel.Size=UDim2.fromOffset(300,collapsed and 44 or 350)
+ panel.Size=UDim2.fromOffset(236,collapsed and 38 or 272)
  mini.Text=collapsed and "+" or "—"
 end)
 local drag,origin,start
@@ -213,11 +213,38 @@ local function toggle(key,title)
   self.Text=title.."  •  "..(cfg[key] and "ВКЛ" or "ВЫКЛ")
   self.TextColor3=cfg[key] and accent or C(224,231,245)
   dirty=true
-  if not cfg.loot and not cfg.npc then clear() end
+  if not cfg.loot and not cfg.npc then clear(); lastCount=0 end
  end)
  b.Text=title.."  •  "..(cfg[key] and "ВКЛ" or "ВЫКЛ")
  b.TextColor3=cfg[key] and accent or C(224,231,245)
 end
+-- Hold the standard in-game crouch key. The server decides actual noise.
+local silent=false
+local vim
+pcall(function() vim=game:GetService("VirtualInputManager") end)
+local silentButton
+local function keyC(down)
+ if not vim then return false end
+ local ok=pcall(function() vim:SendKeyEvent(down,Enum.KeyCode.C,false,game) end)
+ return ok
+end
+local function silentOff()
+ if silent then keyC(false) end
+ silent=false
+ if silentButton and silentButton.Parent then silentButton.Text="Тихий шаг • ВЫКЛ"; silentButton.TextColor3=C(224,231,245) end
+end
+section("СТЕЛС")
+silentButton=button("Тихий шаг • ВЫКЛ",function(b)
+ if silent then
+  silentOff(); status.Text="Скрытное движение выключено"
+ elseif keyC(true) then
+  silent=true; b.Text="Тихий шаг • C удерживается"; b.TextColor3=accent
+  status.Text="Режим C запрошен; проверь реакцию NPC"
+ else
+  status.Text="Delta не поддерживает ввод C"
+ end
+end)
+bind(me.CharacterRemoving,function() silentOff() end)
 section("ДОБЫЧА И NPC")
 toggle("loot","ESP предметов")
 toggle("npc","ESP охраны и NPC")
@@ -229,7 +256,7 @@ button("Радиус: 500 studs",function(b) ri=ri%#ranges+1; cfg.range=ranges[r
 local mins={0,500,1000,1800}; local mi=1
 button("Цена: все",function(b) mi=mi%#mins+1; cfg.min=mins[mi]; b.Text=cfg.min==0 and "Цена: все" or ("Цена: от $"..cfg.min) end)
 toggle("optimized","Режим оптимизации")
-section("СТЕЛС И СНАРЯЖЕНИЕ • ДИАГНОСТИКА")
+section("ДИАГНОСТИКА")
 local function report(kind)
  local lines={"ECLIPSE CRIMINAL V1", "PlaceId: "..game.PlaceId, "UniverseId: "..game.GameId, "Раздел: "..kind}
  local words=kind=="стелс" and {"sneak","crouch","stealth","noise","detect","footstep","visibility"} or {"equip","gear","shop","buy","unlock","inventory","item"}
@@ -258,12 +285,13 @@ local function report(kind)
  print(txt)
  if type(setclipboard)=="function" then local ok=pcall(setclipboard,txt); status.Text=ok and "Диагностика скопирована. Пришли её в чат." or "Диагностика в консоли." else status.Text="Диагностика в консоли Delta." end
 end
-button("Невидимость NPC • диагностика",function() report("стелс") end)
-button("Бесшумность • диагностика",function() report("стелс") end)
+button("NPC: проверка невидимости",function() report("стелс") end)
+button("Стелс: копировать данные",function() report("стелс") end)
 button("Снаряжение • диагностика",function() report("снаряжение") end)
 button("Обновить ESP",function() dirty=true; status.Text="Запрошено обновление" end)
 local function stop()
  if not alive then return end
+ silentOff()
  alive=false
  for _,c in ipairs(links) do c:Disconnect() end
  clear(); gui:Destroy()
@@ -289,4 +317,4 @@ end)
 section("СТАТУС")
 local countLabel=make("TextLabel",body,{Size=UDim2.new(1,-4,0,22),BackgroundTransparency=1,TextColor3=C(170,184,205),TextSize=12,Text="Метки: 0",Font=Enum.Font.Gotham,LayoutOrder=seq+1})
 task.spawn(function() while alive do countLabel.Text="Метки: "..lastCount; task.wait(1) end end)
-print("ECLIPSE CRIMINAL V1.0 loaded")
+print("ECLIPSE CRIMINAL V1.1 loaded")
