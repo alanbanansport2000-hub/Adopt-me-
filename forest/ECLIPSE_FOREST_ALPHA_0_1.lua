@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.16.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.17.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.16.0-ALPHA"
+local VERSION = "0.17.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -174,7 +174,7 @@ row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction th
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
-state.cfg.bringRadius=10000
+state.cfg.bringRadius=0 -- 0 = all loaded map items, no distance cutoff
 statusRow(bringPage,"Категории • листай вправо")
 order=order+1
 local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
@@ -199,11 +199,11 @@ for i,m in ipairs(bringModes) do
 end
 paintChips()
 local bringRadiusButton
-bringRadiusButton=row(bringPage,"Радиус: 10000 studs",function()
+bringRadiusButton=row(bringPage,"Радиус: ВСЯ КАРТА",function()
  if state.bring and state.bring.active then return false end
- local steps={[100]=300,[300]=600,[600]=1200,[1200]=2500,[2500]=5000,[5000]=7500,[7500]=10000,[10000]=100}
- state.cfg.bringRadius=steps[state.cfg.bringRadius] or 10000
- bringRadiusButton.Text="Радиус: "..state.cfg.bringRadius.." studs"
+ local steps={[0]=100,[100]=300,[300]=600,[600]=1200,[1200]=2500,[2500]=5000,[5000]=7500,[7500]=10000,[10000]=0}
+ state.cfg.bringRadius=steps[state.cfg.bringRadius] or 0
+ bringRadiusButton.Text=state.cfg.bringRadius==0 and "Радиус: ВСЯ КАРТА" or ("Радиус: "..state.cfg.bringRadius.." studs")
 end)
 local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",function() if bringAction then bringAction() end end)
 bringButton.BackgroundColor3=C.accent
@@ -820,8 +820,13 @@ local function vegetation(o,deep)
  end
  return false
 end
+local function inItemFolder(o,items)
+ local p=o.Parent
+ while p and p~=items and p:IsA("Folder") do p=p.Parent end
+ return p==items
+end
 local function movable(o,items,deep)
- if o.Parent~=items or not (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) then return nil,"not_item" end
+ if not inItemFolder(o,items) or not (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) then return nil,"not_item" end
  if vegetation(o,deep) then return nil,"vegetation_or_scenery" end
  local n=o.Name:lower()
  local explicit=false
@@ -834,7 +839,7 @@ local function movable(o,items,deep)
  if deep and o:IsA("Model") then
   for _,v in ipairs(o:GetDescendants()) do if v:IsA("BasePart") and v.Anchored then return nil,"anchored_child" end end
  end
- local known=portableNames[n] or o:IsA("Tool")
+ local known=portableNames[n] or scrapNames[n] or o:IsA("Tool")
  -- Unknown models remain excluded, even if they advertise generic pickup flags.
  if not known and (o:IsA("Model") or not explicit) then return nil,"no_portable_evidence" end
  local k=itemKind(o);local selected=state.cfg.bringFilters
@@ -849,7 +854,7 @@ bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.anyFoodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius;bring.status="подготовка"
+ bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
   guard("bring",function()
@@ -865,9 +870,24 @@ bringAction=function()
    local queue={}
    local center=r.Position
    local radius=state.cfg.bringRadius
-   for _,o in ipairs(items:GetChildren()) do
+   local objects={}
+   local folders={items};local folderIndex=1
+   while folderIndex<=#folders do
+    if not state.alive or bring.cancel then return false end
+    local folder=folders[folderIndex];folderIndex=folderIndex+1
+    for _,o in ipairs(folder:GetChildren()) do
+     if o:IsA("Folder") then
+      if not blockedName(o.Name) then folders[#folders+1]=o end
+     else objects[#objects+1]=o end
+    end
+    if folderIndex%16==0 then RunService.Heartbeat:Wait() end
+   end
+   bring.discovered=#objects
+   for index,o in ipairs(objects) do
+    if not state.alive or bring.cancel then return false end
+    if index%64==0 then RunService.Heartbeat:Wait() end
     local rawPart=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
-    if rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_radius")
+    if radius>0 and rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_radius")
     else
      local p,k=movable(o,items,true)
      if p then
@@ -877,7 +897,7 @@ bringAction=function()
     end
    end
    table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.width~=b.width then return a.width>b.width end;return a.distance<b.distance end)
-   bring.total=#queue;event("bring_start","eligible="..#queue.." filter="..bring.filter)
+   bring.total=#queue;event("bring_start","eligible="..#queue.." discovered="..#objects.." radius="..tostring(bring.radius).." filter="..bring.filter)
    -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
    local rings={}
    local ringRadius=5.5
@@ -910,7 +930,7 @@ bringAction=function()
     if not state.alive or bring.cancel then break end
     local o=entry.object
     local p,reason=movable(o,items,false)
-    if p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
+    if radius>0 and p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
     if p then
      local horizontal=center+entry.offset
      bring.attempted=bring.attempted+1;bring.status=string.format("%d/%d",i,#queue)
@@ -920,7 +940,7 @@ bringAction=function()
      local moved=false
      local ok,err=pcall(function()
       startDrag:FireServer(o);started=true;RunService.Heartbeat:Wait()
-      if not state.alive or bring.cancel or o.Parent~=items then return end
+      if not state.alive or bring.cancel or not inItemFolder(o,items) then return end
       if o:IsA("Model") then o:PivotTo(o:GetPivot()+target-p.Position)
       else p.CFrame=p.CFrame+target-p.Position end
       moved=true
@@ -932,7 +952,7 @@ bringAction=function()
     if i%32==0 then RunService.Heartbeat:Wait() end
    end
    task.wait(.25)
-   for _,v in ipairs(verify) do local q=v.object.Parent==items and part(v.object);if q and (Vector3.new(q.Position.X,0,q.Position.Z)-Vector3.new(v.target.X,0,v.target.Z)).Magnitude<4 then bring.observed=bring.observed+1 else bring.unconfirmed=bring.unconfirmed+1 end end
+   for _,v in ipairs(verify) do local q=inItemFolder(v.object,items) and part(v.object);if q and (Vector3.new(q.Position.X,0,q.Position.Z)-Vector3.new(v.target.X,0,v.target.Z)).Magnitude<4 then bring.observed=bring.observed+1 else bring.unconfirmed=bring.unconfirmed+1 end end
    bring.status=bring.cancel and "остановлено" or "завершено"
    event("bring_end",string.format("observed=%d unconfirmed=%d errors=%d",bring.observed,bring.unconfirmed,bring.errors))
    return true
@@ -947,7 +967,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=16,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=17,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
