@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.20.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.21.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.20.0-ALPHA"
+local VERSION = "0.21.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -114,7 +114,16 @@ local pages,tabButtons={},{}
 local function tab(name,x)
  local page=new("ScrollingFrame",content,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollingEnabled=true,ScrollBarThickness=5,Visible=false})
  local layout=new("UIListLayout",page,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
- local function updateCanvas() page.CanvasSize=UDim2.fromOffset(0,layout.AbsoluteContentSize.Y+8) end
+ local function updateCanvas()
+  local h=0;local count=0
+  for _,child in ipairs(page:GetChildren()) do
+   if child:IsA("GuiObject") and child.Visible then h=h+child.Size.Y.Offset+child.Size.Y.Scale*page.AbsoluteSize.Y;count=count+1 end
+  end
+  page.CanvasSize=UDim2.fromOffset(0,math.max(layout.AbsoluteContentSize.Y,h+math.max(0,count-1)*5)+12)
+ end
+ connect(page.ChildAdded,function() task.defer(updateCanvas) end)
+ connect(page.ChildRemoved,function() task.defer(updateCanvas) end)
+ task.defer(updateCanvas)
  connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"),updateCanvas)
  connect(page:GetPropertyChangedSignal("Visible"),function() if page.Visible then task.defer(updateCanvas) end end)
  pages[name]=page
@@ -145,8 +154,6 @@ local function groupToggle(p,txt,keys)
  b=row(p,txt,function() local on=not enabled();for _,k in ipairs(keys) do state.cfg[k]=on end;paint() end);togglePainters[txt]=paint;paint()
 end
 groupToggle(esp,"Все предметы",{"chest","rare","resource","food","other"})
-row(esp,"ТП К БЛИЖАЙШЕМУ СУНДУКУ",function() if state.chestTeleport then state.chestTeleport() end end).BackgroundColor3=C.accent
-state.chestLabel=statusRow(esp,"Посещено сундуков: 0")
 toggle(esp,"enemy","Враги")
 toggle(esp,"child","Пропавшие дети")
 toggle(esp,"tree","Деревья")
@@ -168,9 +175,7 @@ end)
 toggle(farm,"chop","Автофарм деревьев")
 toggle(farm,"scrapFarm","Автофарм металла")
 toggle(farm,"foodFarm","Автофарм еды")
-toggle(farm,"anyFoodFarm","Автофарм любой еды")
 toggle(farm,"pickup","Автофарм всех ресурсов")
-toggle(farm,"autoUnload","Авторазгрузка полного мешка")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
 local bringAction
@@ -221,6 +226,11 @@ local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропу�
 toggle(bringPage,"wideStream","Подгрузка дальних зон")
 state.cfg.wideStream=true
 statusRow(bringPage,"Без кустов • без мешка")
+state.chestLabel=statusRow(bringPage,"Посещено сундуков: 0")
+state.chestButton=row(bringPage,"ТП К БЛИЖАЙШЕМУ СУНДУКУ",function()
+ if state.chestTeleport then state.chestTeleport() else notify("Модуль сундуков ещё загружается",C.muted) end
+end)
+state.chestButton.BackgroundColor3=C.accent
 
 state.cfg.foodRadius=1200;state.cfg.scrapRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
 local function register(obj)
@@ -1144,11 +1154,11 @@ do
  end
  state.chestTeleport=function()
   if state.chestNav.busy then return end
-  state.chestNav.busy=true;state.chestNav.status="поиск"
+  state.chestNav.busy=true;state.chestNav.status="поиск";state.chestButton.Text="ПОИСК СУНДУКА..."
   task.spawn(function()
    guard("chest_tp",navigate)
    state.chestNav.busy=false
-   if state.alive then state.chestLabel.Text="Посещено: "..state.chestNav.visited.." • найдено: "..state.chestNav.found end
+   if state.alive then state.chestButton.Text="ТП К БЛИЖАЙШЕМУ СУНДУКУ";state.chestLabel.Text="Посещено: "..state.chestNav.visited.." • найдено: "..state.chestNav.found end
   end)
  end
 end
@@ -1157,7 +1167,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=20,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=21,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
