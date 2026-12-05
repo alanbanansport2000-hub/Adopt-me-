@@ -786,11 +786,13 @@ local function unload()
     end)
     if not success then error("equip: "..tostring(result)) end
     local deadline=os.clock()+1.5
-    while state.alive and not equippedBag(bag) and os.clock()<deadline do RunService.Heartbeat:Wait() end
+    while state.alive and manualUnload and not equippedBag(bag) and os.clock()<deadline do RunService.Heartbeat:Wait() end
    end
+   if not state.alive or not manualUnload then return end
    local btn=findUnstore()
    local uiDeadline=os.clock()+1.2
-   while not btn and state.alive and os.clock()<uiDeadline do task.wait(.1);btn=findUnstore() end
+   while not btn and state.alive and manualUnload and os.clock()<uiDeadline do task.wait(.1);btn=findUnstore() end
+   if not state.alive or not manualUnload then return end
    if not btn then error("mobile Unstore button not found; remotes="..table.concat(unloadInfo.candidates,",")) end
    if type(firesignal)~="function" then error("Delta firesignal unavailable; remotes="..table.concat(unloadInfo.candidates,",")) end
    unloadInfo.method="mobile_hold"
@@ -803,12 +805,12 @@ local function unload()
     if state.releaseUnstore then state.releaseUnstore();state.releaseUnstore=nil end
     waitDecrease(bag,before,.35)
    else unloadInfo.lastError=tostring(why) end
-   if (bag:GetAttribute("NumberItems") or before)>=before then
+   if state.alive and manualUnload and (bag:GetAttribute("NumberItems") or before)>=before then
     unloadInfo.method="mobile_click"
     local fired,why2=pcall(function() firesignal(btn.Activated) end)
     if not fired then unloadInfo.lastError=tostring(why2) end
     local decreased=waitDecrease(bag,before,.5)
-    if not decreased then pcall(function() firesignal(btn.MouseButton1Click) end);waitDecrease(bag,before,.5) end
+    if not decreased and state.alive and manualUnload then pcall(function() firesignal(btn.MouseButton1Click) end);waitDecrease(bag,before,.5) end
    end
   end
   if not state.alive or not manualUnload then return end
@@ -917,7 +919,7 @@ bringAction=function()
  if state.chestNav and state.chestNav.busy then notify("Идёт поиск сундука",C.muted);return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
+ bring.active=true;bring.cancel=false;bring.stream=nil;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
   local completed,completion=guard("bring",function()
@@ -1246,7 +1248,14 @@ local function gated(name,period,active,fn)
 end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
-gated("pickup",0,function() return not bring.active and farmActive() end,pickup)
+gated("pickup",0,function() return not bring.active and farmActive() end,function()
+ local ok,result=xpcall(pickup,function(e) return tostring(e) end)
+ if not ok then
+  if pending.loot then if pending.loot.remaining==0 then pending.loot=nil else pending.loot.timedOut=true end end
+  error(result)
+ end
+ return result
+end)
 gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
 gated("unload",.05,function() return manualUnload and not bring.active end,unload)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
