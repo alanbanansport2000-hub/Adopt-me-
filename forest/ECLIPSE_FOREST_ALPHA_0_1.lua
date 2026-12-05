@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.10.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.11.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.10.0-ALPHA"
+local VERSION = "0.11.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,7 +13,7 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
-local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,autoUnload=false,other=false,lowLag=true,range=600,radius=600}, fps=0, scanCount=0, busy=false, lastNotice=0}
+local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,autoUnload=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
 local C = {base=Color3.fromRGB(17,20,31),panel=Color3.fromRGB(28,34,49),ink=Color3.fromRGB(232,239,252),muted=Color3.fromRGB(150,163,190),accent=Color3.fromRGB(106,118,255),green=Color3.fromRGB(73,211,158),red=Color3.fromRGB(255,102,113)}
 local cats = {chest=Color3.fromRGB(250,190,64),resource=Color3.fromRGB(105,210,244),food=Color3.fromRGB(126,227,107),enemy=C.red,child=Color3.fromRGB(236,125,245),tree=Color3.fromRGB(92,181,115),rare=Color3.fromRGB(180,141,255),other=Color3.fromRGB(220,220,220)}
@@ -145,7 +145,7 @@ toggle(esp,"enemy","Враги")
 toggle(esp,"child","Пропавшие дети")
 toggle(esp,"tree","Деревья")
 toggle(esp,"lowLag","Облегчённый ESP")
-local espStatus=statusRow(esp,"Радиус ESP: 600")
+local espStatus=statusRow(esp,"Радиус ESP: 1200")
 local originalLight
 local function restoreLight()
  if originalLight then for k,v in pairs(originalLight) do pcall(function() Lighting[k]=v end) end;originalLight=nil end
@@ -208,7 +208,7 @@ local bringLabel=statusRow(bringPage,"Притягивание: ожидание
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
 statusRow(bringPage,"Без кустов • без мешка")
 
-state.cfg.foodRadius=600;state.cfg.treeRadius=600;state.cfg.lootOther=true
+state.cfg.foodRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
 local function register(obj)
  local items=workspace:FindFirstChild("Items")
  if items and obj:IsDescendantOf(items) then
@@ -318,6 +318,7 @@ local function seenItem(o) local id=stableId(o);return collected[o] or dropped[o
 local function remember(o,id) if not collected[o] then collected[o]=true;collectedTotal=collectedTotal+1 end;if id then collectedIds[id]=true end end
 local lastKind=""
 local blockUntil=0
+local unloadBag=nil
 local function remote(n)
  local folder=RS:FindFirstChild("RemoteEvents");return folder and folder:FindFirstChild(n)
 end
@@ -358,7 +359,7 @@ local function bounded(key,fn)
 end
 local function pickup()
  if not state.cfg.pickup and not state.cfg.chop and not state.cfg.foodFarm then lootStatus="выключен";return false end
- if bring.active or unloading or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
+ if bring.active or unloading or (state.cfg.autoUnload and unloadBag~=nil) or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
  if pending.loot then lootStatus="ожидание ответа";return false end
  local r=root();if not r then lootStatus="нет персонажа";return false end
  local bag,info=sack();lootStatus=info;if not bag then return false end
@@ -468,7 +469,7 @@ end
 local function chop()
  if not state.cfg.chop then chopStatus="выключено";return false end
  if pending.chop then chopStatus="ожидание ответа";return false end
- if bring.active or unloading or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
+ if bring.active or unloading or (state.cfg.autoUnload and unloadBag~=nil) or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
  local r=root();if not r then chopStatus="нет персонажа";return false end
  local bag,bagInfo=sack()
  if not bag then chopStatus=bagInfo;return false end
@@ -538,14 +539,15 @@ local function equippedBag(bag)
  return false
 end
 local function unload()
- if not state.cfg.autoUnload then unloadStatus="выключена";return false end
+ if not state.cfg.autoUnload then unloadBag=nil;unloadStatus="выключена";return false end
  if bring.active or unloading or pending.loot or pending.chop or os.clock()<nextUnload then return false end
- local bag=sack(true);if not bag then unloadStatus="мешок не найден";return false end
+ local bag=unloadBag or sack(true);if not bag or not bag.Parent then unloadBag=nil;unloadStatus="мешок не найден";return false end
  local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
- if type(before)~="number" or type(cap)~="number" or cap<=0 or before<cap then unloadStatus="ожидание заполнения";return false end
+ if type(before)~="number" or type(cap)~="number" or cap<=0 or before<=0 or (not unloadBag and before<cap) then unloadBag=nil;unloadStatus="ожидание заполнения";return false end
+ unloadBag=bag
  local items=workspace:FindFirstChild("Items");local r=root()
  if not items or not r then unloadStatus="нет мира или персонажа";return false end
- nextUnload=os.clock()+5;unloading=true;counts.unloadAttempts=counts.unloadAttempts+1
+ nextUnload=os.clock()+.15;unloading=true;counts.unloadAttempts=counts.unloadAttempts+1
  local seen={};for _,o in ipairs(items:GetChildren()) do seen[o]=true end
  local ok,err=xpcall(function()
   unloadStatus="экипировка мешка"
@@ -554,7 +556,7 @@ local function unload()
    if not eq or not eq:IsA("RemoteEvent") then error("EquipItemHandle missing") end
    eq:FireServer("FireAllClients",bag)
    local untilEquip=os.clock()+1.5
-   while state.alive and not equippedBag(bag) and os.clock()<untilEquip do task.wait(.05) end
+   while state.alive and not equippedBag(bag) and os.clock()<untilEquip do RunService.Heartbeat:Wait() end
    if not equippedBag(bag) then error("sack not equipped") end
   end
   if not state.alive or not state.cfg.autoUnload then return end
@@ -566,18 +568,25 @@ local function unload()
   local old=cam.CFrame;local pressed=false
   local inputOk,inputErr=pcall(function()
    cam.CFrame=CFrame.lookAt(old.Position,old.Position+Vector3.new(0,1,0.01))
-   task.wait(.08)
+   RunService.Heartbeat:Wait()
    vim:SendKeyEvent(true,Enum.KeyCode.F,false,game);pressed=true
-   local deadline=os.clock()+2.6
-   while state.alive and state.cfg.autoUnload and os.clock()<deadline and (bag:GetAttribute("NumberItems") or before)>0 do task.wait(.08) end
+   local deadline=os.clock()+math.clamp(before*.45+1.2,2.6,12)
+   local lastCount=before;local lastProgress=os.clock()
+   while state.alive and state.cfg.autoUnload and os.clock()<deadline and (bag:GetAttribute("NumberItems") or before)>0 do
+    RunService.Heartbeat:Wait()
+    local current=bag:GetAttribute("NumberItems")
+    if type(current)=="number" and current<lastCount then lastCount=current;lastProgress=os.clock() end
+    if os.clock()-lastProgress>2.6 then break end
+   end
   end)
   if pressed then pcall(function() vim:SendKeyEvent(false,Enum.KeyCode.F,false,game) end) end
   pcall(function() cam.CFrame=old end)
   if not inputOk then error(inputErr) end
-  task.wait(.25)
+  RunService.Heartbeat:Wait()
   local after=bag:GetAttribute("NumberItems")
   if type(after)=="number" and after<before then
    counts.unloaded=counts.unloaded+before-after;unloadStatus="выгружено "..(before-after);event("unload_ok",before.." -> "..after)
+   if after<=0 then unloadBag=nil end
   else error("bag count did not decrease") end
  end,function(e) return tostring(e) end)
  -- Prevent pickup of newly dropped objects, including delayed replication.
@@ -589,9 +598,9 @@ local function unload()
  end
  for _,o in ipairs(items:GetChildren()) do protect(o) end
  local conn=items.ChildAdded:Connect(function(o) task.defer(function() if o.Parent then pcall(protect,o) end end) end)
- task.delay(1.5,function() conn:Disconnect();for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end)
- blockUntil=os.clock()+1.6;unloading=false
- if not ok then counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,75);nextUnload=os.clock()+10;error(err) end
+ task.delay(.65,function() conn:Disconnect();for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end)
+ blockUntil=os.clock()+.75;unloading=false
+ if not ok then counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,75);nextUnload=os.clock()+2;error(err) end
  return true
 end
 -- Reject vegetation by names, descendants, tags and growth metadata before checking portability.
@@ -765,7 +774,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=10,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=11,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -805,7 +814,7 @@ end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
 gated("pickup",.015,function() return not bring.active and (state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm) end,pickup)
-gated("unload",.2,function() return state.cfg.autoUnload and not bring.active end,unload)
+gated("unload",.05,function() return state.cfg.autoUnload and not bring.active end,unload)
 gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
  local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
@@ -815,7 +824,7 @@ loop("hud",1,function()
  hud.Text=string.format("%d FPS  •  %d объектов  •  %d меток",state.fps,n,m)
  footer.Text="Ошибки: "..state.errors.."  •  "..(state.events[#state.events] and state.events[#state.events].kind or "готово")
  footer.TextColor3=state.errors>0 and C.red or C.muted
- espStatus.Text=string.format("ESP: %d/%d • 600 studs",espInfo.labels,espInfo.candidates)
+ espStatus.Text=string.format("ESP: %d/%d • 1200 studs",espInfo.labels,espInfo.candidates)
  bringLabel.Text=string.format("Статус: %s (%d/%d)",bring.status,bring.attempted,bring.total)
  bringProgress.Text=string.format("Перемещено: %d • Пропущено: %d",bring.observed,bring.skipped)
  farmStatus.Text="Мешок: "..((state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm) and lootStatus or "фарм выключен")
