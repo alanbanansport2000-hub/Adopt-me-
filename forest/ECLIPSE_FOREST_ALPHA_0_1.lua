@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.6.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.7.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.6.0-ALPHA"
+local VERSION = "0.7.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -163,7 +163,16 @@ toggle(farm,"chop","Автофарм деревьев")
 toggle(farm,"foodFarm","Автофарм еды")
 toggle(farm,"autoUnload","Авторазгрузка")
 local bringAction
-local bringButton=row(farm,"ПРИТЯНУТЬ ВСЕ ПРЕДМЕТЫ",function() if bringAction then bringAction() end end)
+local bringModes={{key="All",name="Всё доступное"},{key="Wood",name="Дрова"},{key="Food",name="Еда"},{key="Fuel",name="Топливо"},{key="Scrap",name="Металл"},{key="Rare",name="Ценности"},{key="Other",name="Другие переносимые"}}
+state.cfg.bringFilter="All"
+local modeIndex=1
+local filterButton
+filterButton=row(farm,"Притягивать: "..bringModes[1].name,function()
+ if state.bring and state.bring.active then return false end
+ modeIndex=modeIndex%#bringModes+1
+ local m=bringModes[modeIndex];state.cfg.bringFilter=m.key;filterButton.Text="Притягивать: "..m.name
+end)
+local bringButton=row(farm,"ПРИТЯНУТЬ В ЛИНИЮ",function() if bringAction then bringAction() end end)
 local farmStatus=statusRow(farm,"Мешок: —")
 local farmCount=statusRow(farm,"Собрано: 0")
 local treeStatus=statusRow(farm,"Деревья: выключено")
@@ -263,7 +272,8 @@ local lootStatus,chopStatus="выключен","выключена"
 local cooldown=setmetatable({},{__mode="k"})
 local treeCooldown=setmetatable({},{__mode="k"})
 local pending={}
-local bring={active=false,cancel=false,attempted=0,observed=0,unconfirmed=0,skipped=0,errors=0,total=0,status="ожидание"}
+local bring={active=false,cancel=false,attempted=0,observed=0,unconfirmed=0,skipped=0,errors=0,total=0,status="ожидание",reasons={},filter="All"}
+state.bring=bring
 local unloading=false
 local unloadStatus="выключена"
 local dropped=setmetatable({},{__mode="k"})
@@ -555,12 +565,39 @@ local function unload()
  if not ok then counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,75);nextUnload=os.clock()+10;error(err) end
  return true
 end
--- Move loaded loose items to ground near the player. Never store in the sack.
+-- Conservative movable-item whitelist. A loose part alone is not evidence of interaction.
+local blockedWords={"bush","shrub","foliage","sapling","grass","flower","tree","stump","chest","lost child","missing child","campfire","ground","terrain","decoration","scenery","rock formation","berry plant","crop plant","carrot plant","mushroom patch"}
+local portableNames={}
+for _,category in ipairs({"resource","food","rare"}) do for _,name in ipairs(names[category]) do portableNames[name]=true end end
+for _,name in ipairs({"wood","chair","biofuel","fuel","metal barrel","berries","blueberry","blackberry","raspberry","cooked morsel","raw morsel","cooked steak","raw steak","stew","fish","pumpkin","corn","chili","old sack","giant sack","old axe","chainsaw","ammo","rifle ammo","revolver ammo","wolf pelt","bear pelt","rabbit foot","cultist gem","coin","flashlight","strong flashlight","spear","hammer","rope","bandage","medkit","seed","carrot seed","berry seed","gas canister","battery","metal sheet"}) do portableNames[name]=true end
+local function movable(o,items)
+ if o.Parent~=items or not (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) then return nil,"not_item" end
+ local n=o.Name:lower()
+ for _,word in ipairs(blockedWords) do if contains(n,word) then return nil,"scenery" end end
+ for _,key in ipairs({"CanDrag","Draggable","IsDraggable","CanBeDragged","CanPickup","CanPickUp","CanInteract","Interactable"}) do
+  if o:GetAttribute(key)==false then return nil,"explicitly_blocked" end
+ end
+ local p=part(o)
+ if not p or p.Anchored or (p.AssemblyRootPart and p.AssemblyRootPart.Anchored) then return nil,"anchored_or_no_part" end
+ local evidence=portableNames[n] or o:IsA("Tool")
+ for _,key in ipairs({"BurnFuel","ScrapValue","HungerRestore","Food","ToolName","ItemType","CanDrag","Draggable","IsDraggable","CanBeDragged","CanPickup","CanPickUp"}) do
+  local v=o:GetAttribute(key)
+  if v~=nil and v~=false and v~=0 and v~="" then evidence=true;break end
+ end
+ if not evidence then return nil,"no_interaction_evidence" end
+ local k=itemKind(o)
+ if state.cfg.bringFilter~="All" and k~=state.cfg.bringFilter then return nil,"filtered" end
+ return p,k
+end
+local function skip(reason)
+ bring.skipped=bring.skipped+1;bring.reasons[reason]=(bring.reasons[reason] or 0)+1
+end
+-- Move only eligible loaded items into a single line ahead of the player.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.status="подготовка"
+ bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};bring.filter=state.cfg.bringFilter;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
   guard("bring",function()
@@ -575,21 +612,33 @@ bringAction=function()
    local r=root();if not r then error("character missing") end
    local queue={}
    for _,o in ipairs(items:GetChildren()) do
-    local p=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
-    local n=o.Name:lower()
-    if p and not p.Anchored and not contains(n,"chest") and not contains(n,"lost child") and (p.Position-r.Position).Magnitude>9 then queue[#queue+1]=o
-    else bring.skipped=bring.skipped+1 end
+    local p,k=movable(o,items)
+    if p then
+     local size=o:IsA("Model") and o:GetExtentsSize() or p.Size
+     queue[#queue+1]={object=o,kind=k,width=math.clamp(math.max(size.X,size.Z),2.8,12),height=math.clamp(size.Y/2,.5,5)}
+    else skip(k) end
    end
-   bring.total=#queue;event("bring_start","loaded targets="..#queue)
+   table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.object.Name~=b.object.Name then return a.object.Name<b.object.Name end;return false end)
+   bring.total=#queue;event("bring_start","eligible="..#queue.." filter="..bring.filter)
+   -- Fixed orientation at activation. Keep a single row with spacing adjusted to item dimensions.
+   local look=Vector3.new(r.CFrame.LookVector.X,0,r.CFrame.LookVector.Z)
+   if look.Magnitude<.01 then look=Vector3.new(0,0,-1) else look=look.Unit end
+   local right=look:Cross(Vector3.new(0,1,0)).Unit
+   local center=r.Position+look*10
+   local width=0;for _,entry in ipairs(queue) do width=width+entry.width+1.2 end
+   local cursor=-width/2
+   local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={items,player.Character}
    local verify={}
-   for i,o in ipairs(queue) do
+   for i,entry in ipairs(queue) do
     if not state.alive or bring.cancel then break end
-    r=root();if not r then break end
-    local p=o.Parent==items and part(o)
-    if p and not p.Anchored then
+    local o=entry.object
+    local p,reason=movable(o,items)
+    local horizontal=center+right*(cursor+entry.width/2)
+    cursor=cursor+entry.width+1.2
+    if p then
      bring.attempted=bring.attempted+1;bring.status=string.format("%d/%d",i,#queue)
-     local angle=i*2.399963;local rad=6+((i-1)%4)*1.5
-     local target=r.Position+Vector3.new(math.cos(angle)*rad,1,math.sin(angle)*rad)
+     local hit=workspace:Raycast(horizontal+Vector3.new(0,15,0),Vector3.new(0,-65,0),params)
+     local target=Vector3.new(horizontal.X,hit and (hit.Position.Y+entry.height+.25) or (center.Y+1),horizontal.Z)
      local started=false
      local ok,err=pcall(function()
       startDrag:FireServer(o);started=true;task.wait(.035)
@@ -600,7 +649,7 @@ bringAction=function()
      if started then pcall(function() stopDrag:FireServer(o) end) end
      if ok then verify[#verify+1]={object=o,target=target} else bring.errors=bring.errors+1;event("bring_error",tostring(err):sub(1,120)) end
      task.wait(.055)
-    else bring.skipped=bring.skipped+1 end
+    else skip(reason) end
     if i%8==0 then
      task.wait(.12)
      for _,v in ipairs(verify) do local q=v.object.Parent==items and part(v.object);if q and (q.Position-v.target).Magnitude<16 then bring.observed=bring.observed+1 else bring.unconfirmed=bring.unconfirmed+1 end end
@@ -615,7 +664,7 @@ bringAction=function()
   end)
   if bring.status=="подготовка" then bring.status="не запущено" elseif bring.status:find("/") then bring.status="прервано" end
   bring.active=false
-  if state.alive then bringButton.Text="ПРИТЯНУТЬ ВСЕ ПРЕДМЕТЫ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
+  if state.alive then bringButton.Text="ПРИТЯНУТЬ В ЛИНИЮ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
  end)
 end
 local function export()
@@ -623,7 +672,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=6,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=7,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
