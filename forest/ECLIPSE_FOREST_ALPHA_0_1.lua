@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.22.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.23.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.22.0-ALPHA"
+local VERSION = "0.23.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -15,6 +15,9 @@ local env = (getgenv and getgenv()) or _G
 if env.EclipseForest and env.EclipseForest.stop then pcall(env.EclipseForest.stop) end
 local state = {alive=true, started=os.clock(), errors=0, events={}, metrics={}, cache={}, marks={}, conns={}, cfg={chest=false,resource=false,food=false,enemy=false,child=false,tree=false,rare=false,light=false,pickup=false,chop=false,lootWood=true,lootFood=true,lootFuel=true,lootScrap=true,lootRare=true,lootOther=false,foodFarm=false,scrapFarm=false,other=false,lowLag=true,range=1200,radius=1200}, fps=0, scanCount=0, busy=false, lastNotice=0}
 env.EclipseForest = state
+state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.cfg.optimize=false;state.cfg.rarityESP=false;state.cfg.recover=true;state.cfg.eatAt=45;state.cfg.healAt=45;state.cfg.fireAt=30
+state.survival={busy=false,eaten=0,healed=0,fueled=0,cooked=0,cookDelivered=0,fuelDelivered=0,status="ожидание",hunger=-1,health=-1,fire=-1,errors=0}
+state.perf={fpsMin=0,fpsAvg=0,itemsPerMin=0,frames=0,recoveries=0};state.recovery={}
 state.stop=function() state.alive=false;for _,connection in ipairs(state.conns) do pcall(function() connection:Disconnect() end) end;if state.gui then pcall(function() state.gui:Destroy() end) end end
 local C = {base=Color3.fromRGB(17,20,31),panel=Color3.fromRGB(28,34,49),ink=Color3.fromRGB(232,239,252),muted=Color3.fromRGB(150,163,190),accent=Color3.fromRGB(106,118,255),green=Color3.fromRGB(73,211,158),red=Color3.fromRGB(255,102,113)}
 local cats = {chest=Color3.fromRGB(250,190,64),resource=Color3.fromRGB(105,210,244),food=Color3.fromRGB(126,227,107),enemy=C.red,child=Color3.fromRGB(236,125,245),tree=Color3.fromRGB(92,181,115),rare=Color3.fromRGB(180,141,255),other=Color3.fromRGB(220,220,220)}
@@ -174,6 +177,8 @@ toggle(esp,"enemy","Враги")
 toggle(esp,"child","Пропавшие дети")
 toggle(esp,"tree","Деревья")
 toggle(esp,"lowLag","Облегчённый ESP")
+toggle(esp,"rarityESP","ESP по редкости сундуков")
+toggle(esp,"optimize","Режим оптимизации FPS")
 local espStatus=statusRow(esp,"Радиус ESP: 1200")
 local originalLight
 local function restoreLight()
@@ -194,6 +199,13 @@ toggle(farm,"foodFarm","Автофарм еды")
 toggle(farm,"pickup","Автофарм всех ресурсов")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
+statusRow(farm,"— ВЫЖИВАНИЕ —")
+toggle(farm,"autoEat","Автоеда • голод ≤45%")
+toggle(farm,"autoHeal","Автолечение • HP ≤45%")
+toggle(farm,"autoFire","Автокостёр • топливо ≤30%")
+toggle(farm,"autoCook","Автоготовка мяса")
+state.survivalLabel=statusRow(farm,"Выживание: выключено")
+state.survivalVitals=statusRow(farm,"Голод: — • HP: — • Огонь: —")
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
@@ -248,6 +260,15 @@ state.chestButton=row(bringPage,"ТП К БЛИЖАЙШЕМУ СУНДУКУ",fu
  if state.chestTeleport then state.chestTeleport() else notify("Модуль сундуков ещё загружается",C.muted) end
 end)
 state.chestButton.BackgroundColor3=C.accent
+statusRow(bringPage,"— НАВИГАЦИЯ —")
+row(bringPage,"ТП К КОСТРУ",function() if state.navigate then state.navigate("camp") end end)
+row(bringPage,"ТП К БЛИЖАЙШЕМУ РЕБЁНКУ",function() if state.navigate then state.navigate("child") end end)
+row(bringPage,"ТП К ТОРГОВЦУ",function() if state.navigate then state.navigate("trader") end end)
+row(bringPage,"ТП К ЕДЕ",function() if state.navigate then state.navigate("food") end end)
+row(bringPage,"ТП К МЕТАЛЛУ",function() if state.navigate then state.navigate("scrap") end end)
+row(bringPage,"СОХРАНИТЬ ТОЧКУ",function() if state.savePoint then state.savePoint() end end)
+row(bringPage,"ВЕРНУТЬСЯ К ТОЧКЕ",function() if state.navigate then state.navigate("saved") end end)
+row(bringPage,"ПРИТЯНУТЬ К КОСТРУ",function() if bringAction then bringAction("camp") end end).BackgroundColor3=C.accent
 
 state.cfg.foodRadius=1200;state.cfg.scrapRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
 local function register(obj)
@@ -299,6 +320,14 @@ notify=function(msg,col)
 end
 -- Each indexed object gets a label; only the nearest 28 get expensive Highlights.
 local function mark(o,cat,p,d,wantHighlight)
+ local color=cats[cat];local tier=nil
+ if state.cfg.rarityESP and cat=="chest" then
+  local n=o.Name:lower().." "..tostring(o:GetAttribute("Rarity") or o:GetAttribute("Tier") or ""):lower()
+  if contains(n,"legendary") or contains(n,"ruby") or contains(n,"diamond") then tier="легенд.";color=Color3.fromRGB(255,170,45)
+  elseif contains(n,"epic") or contains(n,"gold") or contains(n,"purple") then tier="эпич.";color=Color3.fromRGB(194,120,255)
+  elseif contains(n,"rare") or contains(n,"iron") or contains(n,"silver") then tier="редк.";color=Color3.fromRGB(86,174,255)
+  else tier="неизв.";color=cats.chest end
+ end
  local v=state.marks[o]
  if not v then
   local b=new("BillboardGui",gui,{Adornee=p,AlwaysOnTop=true,Size=UDim2.fromOffset(170,24),StudsOffset=Vector3.new(0,2.5,0),MaxDistance=state.cfg.range})
@@ -306,12 +335,12 @@ local function mark(o,cat,p,d,wantHighlight)
   v={gui=b,text=t};state.marks[o]=v
  end
  if wantHighlight and not v.hl then
-  v.hl=new("Highlight",gui,{Adornee=o,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillColor=cats[cat],OutlineColor=cats[cat],FillTransparency=.82,OutlineTransparency=.1})
+  v.hl=new("Highlight",gui,{Adornee=o,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillColor=color,OutlineColor=color,FillTransparency=.82,OutlineTransparency=.1})
  elseif not wantHighlight and v.hl then v.hl:Destroy();v.hl=nil end
- if v.hl then v.hl.FillColor=cats[cat];v.hl.OutlineColor=cats[cat] end
- local text=o.Name.."  ["..math.floor(d).."]"
+ if v.hl then v.hl.FillColor=color;v.hl.OutlineColor=color end
+ local text=o.Name..(tier and (" · "..tier) or "").."  ["..math.floor(d).."]"
  if v.text.Text~=text then v.text.Text=text end
- if v.cat~=cat then v.text.TextColor3=cats[cat];v.cat=cat end
+ if v.text.TextColor3~=color then v.text.TextColor3=color end;v.cat=cat
  if v.gui.Adornee~=p then v.gui.Adornee=p end
 end
 local espInfo={candidates=0,labels=0,highlights=0,limit=96}
@@ -331,8 +360,8 @@ local function draw()
   end
  end
  table.sort(candidates,function(a,b) if a.priority~=b.priority then return a.priority<b.priority end;return a.d<b.d end)
- local limit=state.cfg.lowLag and (state.fps>0 and state.fps<30 and 48 or 96) or #candidates
- local visible=math.min(limit,#candidates);local hLimit=state.cfg.lowLag and 0 or 24
+ local limit=(state.cfg.lowLag or state.cfg.optimize) and (state.fps>0 and state.fps<30 and 48 or 96) or #candidates
+ local visible=math.min(limit,#candidates);local hLimit=(state.cfg.lowLag or state.cfg.optimize) and 0 or 24
  for i=1,visible do keep[candidates[i].o]=true end
  -- Remove obsolete labels before allocating new ones.
  for o in pairs(state.marks) do if not keep[o] then unmark(o) end end
@@ -456,6 +485,7 @@ local function rebuildMetalQueue(items,r)
  metalStats.queue=#metalQueue
 end
 local function pickup()
+ if state.survival.busy or state.navBusy then return false end
  if not farmActive() then return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
  if pending.loot then
@@ -608,6 +638,7 @@ local function health(o)
  if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v.Value end
 end
 local function chop()
+ if state.survival.busy or state.navBusy then return false end
  if not state.cfg.chop then chopStatus="выключено";return false end
  if pending.chop then chopStatus="ожидание ответа";return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or (manualUnload and unloadBag~=nil) or pending.unload or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
@@ -736,6 +767,7 @@ local function waitDecrease(bag,before,limit)
  return type(n)=="number" and n<before,n
 end
 local function unload()
+ if state.survival.busy or state.navBusy then return false end
  if not manualUnload then unloadBag=nil;unloadStatus="выключена";return false end
  if bring.active or (state.chestNav and state.chestNav.busy) or unloading or pending.loot or pending.chop or pending.unload or os.clock()<nextUnload then return false end
  local bag=unloadBag
@@ -914,9 +946,10 @@ local function skip(reason,obj)
  end
 end
 -- Move eligible loaded items within the selected radius into concentric rings.
-bringAction=function()
+bringAction=function(destination)
  if bring.active then bring.cancel=true;bring.status="остановка";return end
- if state.chestNav and state.chestNav.busy then notify("Идёт поиск сундука",C.muted);return end
+ if state.navBusy or state.survival.busy or (state.chestNav and state.chestNav.busy) then notify("Другое действие ещё выполняется",C.muted);return end
+ if destination=="camp" and (not state.findCamp or not state.findCamp()) then notify("Костёр не найден",C.red);return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
  bring.active=true;bring.cancel=false;bring.stream=nil;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
@@ -934,6 +967,12 @@ bringAction=function()
    local r=root();if not r then error("character missing") end
    local queue={}
    local center=r.Position
+   if destination=="camp" then
+    local fire=state.findCamp();local fp=fire and part(fire)
+    if not fp then error("campfire not loaded") end
+    center=fp.Position
+   end
+   bring.destination=destination=="camp" and "camp" or "player"
    local radius=state.cfg.bringRadius
    local attemptedThisRun={}
    local verified={}
@@ -1020,7 +1059,7 @@ bringAction=function()
    quiet=0
    -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
    local rings={}
-   local ringRadius=5.5
+   local ringRadius=destination=="camp" and 9 or 5.5
    -- Leave room for objects already positioned by earlier presses/passes.
    for o,previous in pairs(brought) do
     local p=o.Parent and part(o)
@@ -1132,6 +1171,7 @@ do
   return false
  end
  local function navigate()
+  if state.navBusy or state.survival.busy then notify("Другое действие ещё выполняется",C.muted);return false end
   local deadline=os.clock()+4.5
   while state.alive and not state.chestNav.cancel and (unloading or pending.loot or pending.chop or pending.unload) and os.clock()<deadline do RunService.Heartbeat:Wait() end
   if not state.alive or state.chestNav.cancel then return false end
@@ -1201,12 +1241,346 @@ do
   end)
  end
 end
+-- Optional survival, navigation, performance and configuration modules.
+-- All experimental actions are opt-in, bounded and use observable game state.
+do
+ local function getCamp()
+  local map=workspace:FindFirstChild("Map")
+  local ground=map and map:FindFirstChild("Campground")
+  local fire=ground and ground:FindFirstChild("MainFire")
+  if fire and part(fire) then return fire end
+  if map then
+   local candidate=map:FindFirstChild("MainFire",true)
+   if candidate and part(candidate) then return candidate end
+  end
+  return nil
+ end
+ state.findCamp=getCamp
+ local function idle()
+  return state.alive and not bring.active and not unloading and not manualUnload and not pending.loot and not pending.chop and not pending.unload and not (state.chestNav and state.chestNav.busy) and not state.navBusy
+ end
+ local function numberField(o,key)
+  if not o then return nil end
+  local v=o:GetAttribute(key)
+  if type(v)=="number" and v==v then return v end
+  local child=o:FindFirstChild(key)
+  if child and (child:IsA("NumberValue") or child:IsA("IntValue")) then return child.Value end
+ end
+ local function percentage(objects,keys,maxKeys)
+  for _,o in ipairs(objects) do
+   for _,key in ipairs(keys) do
+    local v=numberField(o,key)
+    if v~=nil then
+     local max=nil
+     for _,mk in ipairs(maxKeys) do local m=numberField(o,mk);if m and m>0 then max=m;break end end
+     if max then return math.clamp(v/max*100,0,100),key end
+     if contains(key:lower(),"percent") and v>=0 and v<=100 then return v,key end
+    end
+   end
+  end
+ end
+ local function hunger()
+  local objects={player}
+  if player.Character then objects[#objects+1]=player.Character end
+  for _,name in ipairs({"Stats","Survival","Data","PlayerStats"}) do local folder=player:FindFirstChild(name);if folder then objects[#objects+1]=folder end end
+  return percentage(objects,{"HungerPercent","Hunger","CurrentHunger","Food","Satiety"},{"MaxHunger","HungerMax","HungerCapacity","MaxFood","MaxSatiety"})
+ end
+ local function firePercent(fire)
+  if not fire then return nil end
+  local objects={fire};local p=part(fire);if p and p~=fire then objects[#objects+1]=p end
+  for _,name in ipairs({"Stats","Values","Configuration"}) do local o=fire:FindFirstChild(name);if o then objects[#objects+1]=o end end
+  return percentage(objects,{"FuelPercent","FirePercent","Fuel","CurrentFuel","FuelAmount","FireFuel"},{"MaxFuel","FuelCapacity","FuelMax","MaxFireFuel"})
+ end
+ local function hp()
+  local h=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+  if h and h.MaxHealth>0 then return h.Health/h.MaxHealth*100 end
+ end
+ local function rawFood(o)
+  local n=o.Name:lower()
+  return not contains(n,"cooked") and not contains(n,"stew") and (contains(n,"raw") and (contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"fish")) or n=="morsel" or n=="steak" or n=="raw meat")
+ end
+ local function foodSafe(o)
+  local n=o.Name:lower()
+  if contains(n,"poison") or contains(n,"rotten") or contains(n,"mushroom") or rawFood(o) then return false end
+  return itemKind(o)=="Food" and (contains(n,"cooked") or contains(n,"stew") or contains(n,"sandwich") or n=="carrot" or n=="apple" or n=="berry" or n=="berries" or n=="corn" or n=="pumpkin" or n=="cake")
+ end
+ local function healItem(o)
+  local n=o.Name:lower();return n=="bandage" or n=="medkit" or n=="medical kit" or n=="med kit"
+ end
+ local function fuelItem(o)
+  local n=o.Name:lower();return n=="log" or n=="wood" or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" or n=="gas canister"
+ end
+ local cooldowns=setmetatable({},{__mode="k"})
+ local function itemsNear(center,limit,predicate)
+  local folder=workspace:FindFirstChild("Items");if not folder then return nil end
+  local best,dist=nil,limit
+  local folders={folder};local index=1
+  while index<=#folders do
+   local f=folders[index];index=index+1
+   for _,o in ipairs(f:GetChildren()) do
+    if o:IsA("Folder") then folders[#folders+1]=o
+    elseif (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and predicate(o) and (cooldowns[o] or 0)<=os.clock() and not vegetation(o,true,true) then
+     local p=part(o)
+     if p and not p.Anchored and not (p.AssemblyRootPart and p.AssemblyRootPart.Anchored) then
+      local d=(p.Position-center).Magnitude
+      if d<dist then best,dist=o,d end
+     end
+    end
+   end
+  end
+  return best,dist
+ end
+ local function promptFor(o,mode)
+  local r=root();if not r then return nil end
+  for _,p in ipairs(o:GetDescendants()) do
+   if p:IsA("ProximityPrompt") and p.Enabled then
+    local action=p.ActionText:lower().." "..p.Name:lower()
+    local match=mode=="eat" and (contains(action,"eat") or contains(action,"consume") or contains(action,"съесть")) or mode=="heal" and (contains(action,"heal") or contains(action,"use") or contains(action,"леч"))
+    local pos=nil;local parent=p.Parent
+    if parent and parent:IsA("Attachment") then pos=parent.WorldPosition elseif parent then local pp=part(parent);pos=pp and pp.Position end
+    if match and pos and (pos-r.Position).Magnitude<=p.MaxActivationDistance+1 then return p end
+   end
+  end
+ end
+ local function activateConsumable(mode,read,predicate,before)
+  local char=player.Character;local r=root();if not char or not r then return false end
+  local item,tool=nil,nil
+  for _,o in ipairs(char:GetChildren()) do if o:IsA("Tool") and predicate(o) then tool=o;item=o;break end end
+  local prompt=nil
+  if not tool then
+   local inv=player:FindFirstChild("Backpack")
+   if inv then
+    for _,o in ipairs(inv:GetChildren()) do
+     if o:IsA("Tool") and predicate(o) then
+      local h=char:FindFirstChildOfClass("Humanoid")
+      if h then h:EquipTool(o);tool=o;item=o;RunService.Heartbeat:Wait() end
+      break
+     end
+    end
+   end
+  end
+  if not tool then item=itemsNear(r.Position,14,predicate);if item then prompt=promptFor(item,mode) end end
+  if not item or (not tool and not prompt) then state.survival.status=mode=="eat" and "нет доступной безопасной еды" or "нет доступного лечения";return false end
+  if not state.alive or (mode=="eat" and not state.cfg.autoEat) or (mode=="heal" and not state.cfg.autoHeal) then return false end
+  if tool and tool.Parent==char then tool:Activate()
+  elseif prompt and type(fireproximityprompt)=="function" then fireproximityprompt(prompt)
+  else state.survival.status="нет доступного метода использования";return false end
+  cooldowns[item]=os.clock()+8
+  local deadline=os.clock()+2.5
+  while state.alive and os.clock()<deadline do
+   local v=read()
+   if v and v>before+.5 then
+    if mode=="eat" then state.survival.eaten=state.survival.eaten+1 else state.survival.healed=state.survival.healed+1 end
+    state.survival.status=mode=="eat" and "сытость восстановлена" or "HP восстановлено";event("survival_"..mode,before.." -> "..v);return true
+   end
+   task.wait(.1)
+  end
+  state.survival.status="использование не подтверждено";return false
+ end
+ local function deliver(o,target)
+  local start=remote("RequestStartDraggingItem");local stop=remote("StopDraggingItem")
+  if not start or not stop or not start:IsA("RemoteEvent") or not stop:IsA("RemoteEvent") then state.survival.status="API переноски отсутствует";return false end
+  local started=false
+  local ok,result=pcall(function()
+   if not state.alive or not o:IsDescendantOf(workspace) then return false end
+   start:FireServer(o);started=true;RunService.Heartbeat:Wait()
+   if not state.alive or not o:IsDescendantOf(workspace) then return false end
+   local p=part(o);if not p or p.Anchored then return false end
+   if o:IsA("Model") then o:PivotTo(o:GetPivot()+target-p.Position) else p.CFrame=p.CFrame+target-p.Position end
+   return true
+  end)
+  if started then pcall(function() stop:FireServer(o) end) end
+  if not ok then error(result) end
+  return result==true
+ end
+ local function deliverCamp(mode,fire,before)
+  local p=fire and part(fire);local r=root()
+  if not p or not r then state.survival.status="костёр не найден";return false end
+  if (r.Position-p.Position).Magnitude>1200 then state.survival.status="костёр вне зоны";return false end
+  local predicate=mode=="fuel" and fuelItem or rawFood
+  local item=itemsNear(p.Position,1200,predicate)
+  if not item then state.survival.status=mode=="fuel" and "топливо не найдено" or "сырое мясо не найдено";return false end
+  local oldName=item.Name;cooldowns[item]=os.clock()+20
+  local target=p.Position+Vector3.new(0,p.Size.Y/2+1.2,0)
+  if not deliver(item,target) then return false end
+  if mode=="fuel" then state.survival.fuelDelivered=state.survival.fuelDelivered+1 else state.survival.cookDelivered=state.survival.cookDelivered+1 end
+  local deadline=os.clock()+4
+  while state.alive and os.clock()<deadline do
+   if mode=="fuel" then
+    local after=firePercent(fire)
+    if after and before and after>before+.1 then state.survival.fueled=state.survival.fueled+1;event("survival_fuel",oldName.." | "..before.." -> "..after);state.survival.status="огонь пополнен";return true end
+   elseif item:IsDescendantOf(workspace) and contains(item.Name:lower(),"cooked") and item.Name~=oldName then
+    state.survival.cooked=state.survival.cooked+1;event("survival_cook",item.Name);state.survival.status="мясо приготовлено";return true
+   end
+   task.wait(.15)
+  end
+  state.survival.status="доставка выполнена; результат не подтверждён"
+  return false
+ end
+ local nextAction=0
+ local nextMode={eat=0,heal=0,fuel=0,cook=0}
+ state.survivalTick=function()
+  if not (state.cfg.autoEat or state.cfg.autoHeal or state.cfg.autoFire or state.cfg.autoCook) then state.survival.status="выключено";return false end
+  local fire=getCamp();local h=hp();local food=hunger();local f=firePercent(fire)
+  state.survival.health=h or -1;state.survival.hunger=food or -1;state.survival.fire=f or -1
+  if state.survival.busy or not idle() or os.clock()<nextAction then return false end
+  local mode=nil
+  if state.cfg.autoHeal and h and h>0 and h<=state.cfg.healAt and os.clock()>=nextMode.heal then mode="heal"
+  elseif state.cfg.autoEat and food and food<=state.cfg.eatAt and os.clock()>=nextMode.eat then mode="eat"
+  elseif state.cfg.autoFire and f and f<=state.cfg.fireAt and os.clock()>=nextMode.fuel then mode="fuel"
+  elseif state.cfg.autoCook and fire and f and f>0 and os.clock()>=nextMode.cook then mode="cook" end
+  if not mode then
+   if state.cfg.autoEat and food==nil then state.survival.status="голод: API не найден"
+   elseif (state.cfg.autoFire or state.cfg.autoCook) and f==nil then state.survival.status="топливо: API не найден"
+   else state.survival.status="ожидание порога" end
+   return false
+  end
+  state.survival.busy=true;state.survival.status=mode
+  local ok,result=guard("survival_"..mode,function()
+   if mode=="heal" then return activateConsumable(mode,hp,healItem,h)
+   elseif mode=="eat" then return activateConsumable(mode,hunger,foodSafe,food)
+   else return deliverCamp(mode,fire,f) end
+  end)
+  state.survival.busy=false;nextAction=os.clock()+.5;nextMode[mode]=os.clock()+(ok and result and 3 or 8)
+  if not ok then state.survival.errors=state.survival.errors+1;state.survival.status="ошибка "..mode end
+  return ok and result
+ end
+ state.savePoint=function()
+  local r=root();if not r then notify("Персонаж не найден",C.muted);return end
+  state.savedPoint=r.CFrame;notify("Точка сохранена до перезапуска",C.green)
+ end
+ state.navigate=function(kind)
+  if not idle() or state.survival.busy then notify("Действие занято",C.muted);return end
+  state.navBusy=true;state.navCancel=false
+  task.spawn(function()
+   guard("navigate_"..kind,function()
+    local r=root();local char=player.Character;if not r or not char then return false end
+    local target=nil
+    if kind=="saved" then
+     if not state.savedPoint then notify("Сначала сохрани точку",C.muted);return false end
+     target=state.savedPoint
+    else
+     local o=nil
+     if kind=="camp" then o=getCamp()
+     elseif kind=="food" then o=itemsNear(r.Position,math.huge,foodSafe)
+     elseif kind=="scrap" then o=itemsNear(r.Position,math.huge,function(v) return itemKind(v)=="Scrap" end)
+     else
+      local best=math.huge
+      for i,v in ipairs(workspace:GetDescendants()) do
+       if not state.alive or state.navCancel then return false end
+       if v:IsA("Model") then
+        local n=v.Name:lower()
+        local match=kind=="child" and classify(v)=="child" or kind=="trader" and (contains(n,"trader") or contains(n,"merchant") or contains(n,"pelt trader"))
+        local p=match and part(v)
+        if p then local d=(p.Position-r.Position).Magnitude;if d<best then o,best=v,d end end
+       end
+       if i%600==0 then RunService.Heartbeat:Wait() end
+      end
+     end
+     local p=o and part(o)
+     if not p then notify("Цель не найдена среди загруженных объектов",C.muted);return false end
+     local pos=p.Position;local side=Vector3.new(r.Position.X-pos.X,0,r.Position.Z-pos.Z)
+     if side.Magnitude<.1 then side=Vector3.new(1,0,0) else side=side.Unit end
+     local offset=kind=="camp" and 9 or 5
+     local dest=pos+side*offset
+     local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={char,o}
+     local hit=workspace:Raycast(dest+Vector3.new(0,15,0),Vector3.new(0,-50,0),params)
+     local h=char:FindFirstChildOfClass("Humanoid")
+     local y=hit and hit.Position.Y+r.Size.Y/2+(h and h.HipHeight or 2)+.2 or pos.Y+4
+     local v=Vector3.new(dest.X,y,dest.Z)
+     target=CFrame.lookAt(v,Vector3.new(pos.X,y,pos.Z))
+    end
+    if not state.alive or state.navCancel or player.Character~=char then return false end
+    char:PivotTo(target*r.CFrame:ToObjectSpace(char:GetPivot()))
+    task.wait(.3)
+    if root() and (root().Position-target.Position).Magnitude<10 then event("navigate_ok",kind);notify("ТП выполнен",C.green);return true end
+    notify("ТП не подтверждён",C.red);return false
+   end)
+   state.navBusy=false
+  end)
+ end
+end
+-- Reversible local rendering optimization; no gameplay object deletion.
+do
+ local originals=setmetatable({},{__mode="k"})
+ local oldShadows=nil
+ local enabled=false
+ local function suppress(o)
+  if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("PostEffect") then
+   if originals[o]==nil then originals[o]=o.Enabled end
+   if o.Enabled then o.Enabled=false end
+  end
+ end
+ state.restoreOptimization=function()
+  for o,v in pairs(originals) do if o.Parent then pcall(function() o.Enabled=v end) end end
+  originals=setmetatable({},{__mode="k"})
+  if oldShadows~=nil then Lighting.GlobalShadows=oldShadows;oldShadows=nil end
+  enabled=false
+ end
+ state.optimizeTick=function()
+  if state.cfg.optimize and not enabled then
+   enabled=true;oldShadows=Lighting.GlobalShadows;Lighting.GlobalShadows=false
+   for _,container in ipairs({workspace,Lighting}) do
+    for i,o in ipairs(container:GetDescendants()) do
+     if not state.alive or not state.cfg.optimize then state.restoreOptimization();return false end
+     suppress(o);if i%500==0 then RunService.Heartbeat:Wait() end
+    end
+   end
+   event("optimization","enabled")
+  elseif not state.cfg.optimize and enabled then state.restoreOptimization();event("optimization","restored") end
+  return true
+ end
+ connect(workspace.DescendantAdded,function(o) if state.alive and enabled then pcall(suppress,o) end end)
+ connect(Lighting.DescendantAdded,function(o) if state.alive and enabled then pcall(suppress,o) end end)
+end
+-- Settings persistence: disk when available, otherwise current executor session.
+do
+ local file="ECLIPSE_FOREST_settings.json"
+ local bools={"chest","rare","resource","food","other","enemy","child","tree","lowLag","rarityESP","optimize","wideStream","recover","pickup","chop","foodFarm","scrapFarm","autoEat","autoHeal","autoFire","autoCook"}
+ local allowed={All=true,Wood=true,Food=true,Fuel=true,Scrap=true,Rare=true,Other=true}
+ local automation={pickup=true,chop=true,foodFarm=true,scrapFarm=true,autoEat=true,autoHeal=true,autoFire=true,autoCook=true}
+ local function snapshot()
+  local out={schema=1,bringRadius=state.cfg.bringRadius,bringFilters={}}
+  for _,k in ipairs(bools) do out[k]=state.cfg[k]==true end
+  for k,v in pairs(state.cfg.bringFilters) do if allowed[k] and v==true then out.bringFilters[k]=true end end
+  return out
+ end
+ local function read()
+  local raw=env.EclipseForestPreferences
+  if type(readfile)=="function" then
+   local ok,v=pcall(readfile,file)
+   if ok and type(v)=="string" and #v<20000 then local good,data=pcall(function() return HttpService:JSONDecode(v) end);if good and type(data)=="table" then raw=data end end
+  end
+  return type(raw)=="table" and raw or nil
+ end
+ state.saveSettings=function()
+  local data=snapshot();env.EclipseForestPreferences=data
+  local persisted=false
+  if type(writefile)=="function" then persisted=pcall(function() writefile(file,HttpService:JSONEncode(data)) end) end
+  state.settingsMode=persisted and "файл" or "сессия"
+  notify("Настройки сохранены: "..state.settingsMode,C.green)
+ end
+ state.loadSettings=function(explicit)
+  if bring.active or unloading or state.navBusy or state.survival.busy or (state.chestNav and state.chestNav.busy) then return false end
+  local data=read();if not data then if explicit then notify("Нет сохранённых настроек",C.muted) end;return false end
+  for _,k in ipairs(bools) do if type(data[k])=="boolean" and (explicit or not automation[k]) then state.cfg[k]=data[k] end end
+  if type(data.bringRadius)=="number" then state.cfg.bringRadius=math.clamp(math.floor(data.bringRadius),0,10000) end
+  if type(data.bringFilters)=="table" then
+   local f={};for k,v in pairs(data.bringFilters) do if allowed[k] and v==true then f[k]=true end end
+   if next(f)==nil or f.All then f={All=true} end;state.cfg.bringFilters=f
+  end
+  for _,paint in pairs(togglePainters) do paint() end;paintChips()
+  bringRadiusButton.Text=state.cfg.bringRadius==0 and "Радиус: ВСЯ КАРТА" or ("Радиус: "..state.cfg.bringRadius.." studs")
+  if explicit then notify("Настройки восстановлены",C.green) end
+  return true
+ end
+end
 local function export()
  local categories={};local modules={}
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=22,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=23,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1223,7 +1597,13 @@ row(diag,"Диагностика разгрузки",function()
  local list=dropRemotes();findUnstore();event("unload_probe","remotes="..#list.." gui="..#(unloadInfo.guiCandidates or {}));notify("Диагностика готова — скопируй JSON",C.green)
 end)
 row(diag,"Сканировать мир повторно",function() task.spawn(function() guard("rescan",rescan) end) end)
-row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;manualUnload=false;unloadBag=nil;bring.cancel=true;if state.chestNav then state.chestNav.cancel=true end;notify("Автоматизация остановлена",C.green) end)
+toggle(diag,"recover","Автовосстановление модулей")
+row(diag,"СОХРАНИТЬ НАСТРОЙКИ",function() state.saveSettings() end)
+row(diag,"ЗАГРУЗИТЬ НАСТРОЙКИ",function() state.loadSettings(true) end)
+state.perfLabel=statusRow(diag,"FPS: — • средний: —")
+state.rateLabel=statusRow(diag,"Сбор/мин: — • восстановления: 0")
+state.survivalStats=statusRow(diag,"Еда: 0 • Лечение: 0 • Огонь: 0 • Готовка: 0")
+row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.autoEat=false;state.cfg.autoHeal=false;state.cfg.autoFire=false;state.cfg.autoCook=false;state.navCancel=true;manualUnload=false;unloadBag=nil;bring.cancel=true;if state.chestNav then state.chestNav.cancel=true end;notify("Автоматизация остановлена",C.green) end)
 local lastLog=statusRow(diag,"Последнее событие: —")
 local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,392),UDim2.fromOffset(305,23),C.muted)
 local drag,origin,initial
@@ -1242,12 +1622,24 @@ local function loop(name,period,fn)
  task.spawn(function() while state.alive do guard(name,fn);task.wait(period) end end)
 end
 local function gated(name,period,active,fn)
- task.spawn(function() while state.alive do
-  if active() then guard(name,fn);task.wait(period) else task.wait(.35) end
- end end)
+ task.spawn(function()
+  local streak=0
+  while state.alive do
+   if active() then
+    local ok=guard(name,fn)
+    if ok then streak=0;task.wait(period)
+    else
+     streak=streak+1;state.recovery[name]={streak=streak,last=os.clock()}
+     if state.cfg.recover then state.perf.recoveries=state.perf.recoveries+1;task.wait(math.min(5,.25*2^math.min(streak,5))) else task.wait(5) end
+    end
+   else streak=0;task.wait(.35) end
+  end
+ end)
 end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
+gated("survival",.4,function() return state.cfg.autoEat or state.cfg.autoHeal or state.cfg.autoFire or state.cfg.autoCook end,state.survivalTick)
+loop("optimization",.7,state.optimizeTick)
 gated("pickup",0,function() return not bring.active and farmActive() end,function()
  local ok,result=xpcall(pickup,function(e) return tostring(e) end)
  if not ok then
@@ -1263,6 +1655,17 @@ gated("index",.15,function() return next(indexQueue)~=nil end,function()
 end)
 loop("hud",1,function()
  local n,m=0,0;for _ in pairs(state.cache) do n=n+1 end;for _ in pairs(state.marks) do m=m+1 end
+ do
+  local perf=state.perf;local fps=state.fps
+  if fps>0 then perf.frames=perf.frames+1;perf.fpsAvg=perf.fpsAvg+(fps-perf.fpsAvg)/perf.frames;perf.fpsMin=perf.fpsMin==0 and fps or math.min(perf.fpsMin,fps) end
+  perf.itemsPerMin=math.floor(counts.confirmed*60/math.max(1,os.clock()-state.started)+.5)
+  state.perfLabel.Text=string.format("FPS: %d • средний: %.0f • мин: %d",fps,perf.fpsAvg,perf.fpsMin)
+  state.rateLabel.Text=string.format("Сбор/мин: %d • восстановления: %d",perf.itemsPerMin,perf.recoveries)
+  local s=state.survival;state.survivalStats.Text=string.format("Еда: %d • HP: %d • Огонь: %d • Готовка: %d",s.eaten,s.healed,s.fueled,s.cooked)
+  state.survivalLabel.Text="Выживание: "..((state.cfg.autoEat or state.cfg.autoHeal or state.cfg.autoFire or state.cfg.autoCook) and s.status or "выключено")
+  local function fmt(x) return x>=0 and (math.floor(x).."%") or "—" end
+  state.survivalVitals.Text="Голод: "..fmt(s.hunger).." • HP: "..fmt(s.health).." • Огонь: "..fmt(s.fire)
+ end
  hud.Text=string.format("%d FPS  •  %d объектов  •  %d меток",state.fps,n,m)
  footer.Text="Ошибки: "..state.errors.."  •  "..(state.events[#state.events] and state.events[#state.events].kind or "готово")
  footer.TextColor3=state.errors>0 and C.red or C.muted
@@ -1281,7 +1684,8 @@ loop("hud",1,function()
 end)
 function state.stop()
  if not state.alive then return end
- state.alive=false;bring.cancel=true;manualUnload=false;unloadBag=nil
+ state.alive=false;bring.cancel=true;state.navCancel=true;manualUnload=false;unloadBag=nil
+ if state.restoreOptimization then pcall(state.restoreOptimization) end
  if state.chestNav then state.chestNav.cancel=true end
  if state.releaseUnstore then state.releaseUnstore();state.releaseUnstore=nil end
  for conn in pairs(state.dropConnections or {}) do pcall(function() conn:Disconnect() end) end
@@ -1290,5 +1694,6 @@ function state.stop()
  for o in pairs(state.marks) do unmark(o) end
  gui:Destroy()
 end
+pcall(function() state.loadSettings(false) end)
 task.spawn(function() guard("initial_scan",rescan);if state.alive then notify("ECLIPSE FOREST • готово",C.green) end end)
 event("start","standalone alpha; features off by default")
