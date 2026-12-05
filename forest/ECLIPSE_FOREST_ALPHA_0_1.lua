@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.14.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.15.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.14.0-ALPHA"
+local VERSION = "0.15.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -159,7 +159,10 @@ lightBtn=row(esp,"Полная яркость · ВЫКЛ",function()
  else restoreLight() end
  lightBtn.Text="Полная яркость · "..(state.cfg.light and "ВКЛ" or "ВЫКЛ")
 end)
-toggle(farm,"scrapFarm","АВТОФАРМ МЕТАЛЛА")
+toggle(farm,"pickup","Автофарм всех ресурсов")
+toggle(farm,"chop","Автофарм деревьев")
+toggle(farm,"foodFarm","Автофарм еды")
+toggle(farm,"scrapFarm","Автофарм металла")
 toggle(farm,"autoUnload","Авторазгрузка полного мешка")
 local manualUnloadAction
 row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
@@ -200,10 +203,12 @@ end)
 local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",function() if bringAction then bringAction() end end)
 bringButton.BackgroundColor3=C.accent
 local farmStatus=statusRow(farm,"Мешок: —")
-local farmCount=statusRow(farm,"Металл: 0")
+local farmCount=statusRow(farm,"Металл: 0 • Еда: 0")
+local woodLabel=statusRow(farm,"Брёвна: 0 • Деревья: 0")
+local treeStatus=statusRow(farm,"Рубка: выключена")
 local unloadLabel=statusRow(farm,"Разгрузка: выключена")
 local speedLabel=statusRow(farm,"Скорость: —")
-statusRow(farm,"Радиус металла: 1200 studs")
+statusRow(farm,"Радиус фарма: 1200 studs")
 local bringLabel=statusRow(bringPage,"Притягивание: ожидание")
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
 statusRow(bringPage,"Без кустов • без мешка")
@@ -360,21 +365,30 @@ local function bounded(key,fn)
  if not call.done then return false,"request timeout; pending" end
  return call.ok,call.result
 end
--- Metal-only queue: reserve available sack slots, dispatch a small bounded batch.
+-- Shared category-aware collection queue. Each mode is independently enabled.
 local metalQueue={}
 local queueFolder=nil
 local queueAt=0
 local queueOrigin=nil
 local queueIndex=1
 local metalStats={batchSize=3,batches=0,lastMs=0,lastConfirmed=0,queue=0}
+local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.scrapFarm end
+local function eligibleKind(o,k)
+ local n=o.Name:lower()
+ if contains(n,"bush") or contains(n,"shrub") or contains(n,"plant") or contains(n,"chest") or contains(n,"lost child") then return false end
+ return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or (state.cfg.foodFarm and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
+end
+local queueMode=""
+local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm) end
 local function rebuildMetalQueue(items,r)
- metalQueue={};queueFolder=items;queueAt=os.clock();queueOrigin=r.Position;queueIndex=1
+ metalQueue={};queueFolder=items;queueAt=os.clock();queueOrigin=r.Position;queueIndex=1;queueMode=modeSignature()
  for _,o in ipairs(items:GetChildren()) do
-  if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and itemKind(o)=="Scrap" and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
+  local k=itemKind(o)
+  if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and eligibleKind(o,k) and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
    local p=part(o)
    if p and not p.Anchored then
     local d=(p.Position-r.Position).Magnitude
-    if d<=state.cfg.scrapRadius then metalQueue[#metalQueue+1]={o=o,d=d} end
+    if d<=state.cfg.scrapRadius then metalQueue[#metalQueue+1]={o=o,d=d,k=k} end
    end
   end
  end
@@ -382,7 +396,7 @@ local function rebuildMetalQueue(items,r)
  metalStats.queue=#metalQueue
 end
 local function pickup()
- if not state.cfg.scrapFarm then return false end
+ if not farmActive() then return false end
  if bring.active or unloading or ((state.cfg.autoUnload or manualUnload) and unloadBag~=nil) or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
  if pending.loot then lootStatus="ожидание ответа";return false end
  local r=root();if not r then lootStatus="нет персонажа";return false end
@@ -392,17 +406,17 @@ local function pickup()
  if not store or not store:IsA("RemoteFunction") then lootStatus="API мешка не найден";return false end
  local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
  if type(before)~="number" or type(cap)~="number" or cap<=before then return false end
- if queueFolder~=items or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>.6 then rebuildMetalQueue(items,r) end
+ if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>.6 then rebuildMetalQueue(items,r) end
  local batch={};local maxBatch=math.min(metalStats.batchSize,cap-before)
  while #batch<maxBatch and queueIndex<=#metalQueue do
-  local o=metalQueue[queueIndex].o;queueIndex=queueIndex+1
+  local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
   local p=o.Parent==items and part(o)
-  if p and not p.Anchored and (p.Position-r.Position).Magnitude<=state.cfg.scrapRadius and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
-   batch[#batch+1]={o=o,id=stableId(o),name=o.Name,done=false}
+  if p and not p.Anchored and eligibleKind(o,target.k) and (p.Position-r.Position).Magnitude<=state.cfg.scrapRadius and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
+   batch[#batch+1]={o=o,id=stableId(o),name=o.Name,kind=target.k,done=false}
    cooldown[o]=os.clock()+3
   end
  end
- if #batch==0 then lootStatus=info.." | нет металла";task.wait(.08);return false end
+ if #batch==0 then lootStatus=info.." | нет ресурсов";task.wait(.08);return false end
  local started=os.clock();metalStats.batches=metalStats.batches+1
  local marker={remaining=#batch};pending.loot=marker
  lootStatus=info.." | пакет "..#batch
@@ -447,11 +461,17 @@ local function pickup()
   elseif not entry.confirmed then counts.unconfirmed=counts.unconfirmed+1;cooldown[entry.o]=os.clock()+4 end
  end
  counts.confirmed=counts.confirmed+delta
- counts.byCategory.Scrap=(counts.byCategory.Scrap or 0)+delta
+ for _,entry in ipairs(batch) do
+  if entry.confirmed then
+   local k=entry.kind;counts.byCategory[k]=(counts.byCategory[k] or 0)+1
+   if k=="Food" then counts.foodCollected=counts.foodCollected+1 elseif k=="Wood" then counts.woodCollected=counts.woodCollected+1 end
+  end
+ end
+ if delta>credited then counts.byCategory.Unknown=(counts.byCategory.Unknown or 0)+delta-credited end
  metalStats.lastConfirmed=delta;metalStats.lastMs=math.floor((os.clock()-started)*1000+.5)
  if delta==#batch then metalStats.batchSize=math.min(3,metalStats.batchSize+1)
  elseif delta<#batch then metalStats.batchSize=math.max(1,metalStats.batchSize-1) end
- event("metal_batch",string.format("confirmed=%d/%d in %dms; identified=%d",delta,#batch,metalStats.lastMs,credited))
+ event("farm_batch",string.format("confirmed=%d/%d in %dms; identified=%d",delta,#batch,metalStats.lastMs,credited))
  if pending.loot==marker then pending.loot=nil end
  return delta>0
 end
@@ -913,7 +933,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=14,metal=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=15,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -955,7 +975,8 @@ local function gated(name,period,active,fn)
 end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
-gated("pickup",0,function() return not bring.active and state.cfg.scrapFarm end,pickup)
+gated("pickup",0,function() return not bring.active and farmActive() end,pickup)
+gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
 gated("unload",.05,function() return (state.cfg.autoUnload or manualUnload) and not bring.active end,unload)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
  local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
@@ -968,8 +989,10 @@ loop("hud",1,function()
  espStatus.Text=string.format("ESP: %d/%d • 1200 studs",espInfo.labels,espInfo.candidates)
  bringLabel.Text=string.format("Статус: %s (%d/%d)",bring.status,bring.attempted,bring.total)
  bringProgress.Text=string.format("Перемещено: %d • Пропущено: %d",bring.observed,bring.skipped)
- farmStatus.Text="Мешок: "..(state.cfg.scrapFarm and lootStatus or "фарм выключен")
- farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." | очередь: "..math.max(0,#metalQueue-queueIndex+1)
+ farmStatus.Text="Мешок: "..(farmActive() and lootStatus or "фарм выключен")
+ farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." • Еда: "..counts.foodCollected
+ woodLabel.Text="Брёвна: "..counts.woodCollected.." • Деревья: "..counts.treesFelled
+ treeStatus.Text="Рубка: "..(state.cfg.chop and chopStatus or "выключена")
  speedLabel.Text=string.format("Пакет: %d • %d мс • цель: %d",metalStats.lastConfirmed,metalStats.lastMs,metalStats.batchSize)
  unloadLabel.Text="Разгрузка: "..unloadStatus
  local e=state.events[#state.events];lastLog.Text=e and (e.kind..": "..e.message):sub(1,60) or "Последнее событие: —"
