@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.11.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.12.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.11.0-ALPHA"
+local VERSION = "0.12.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -162,7 +162,9 @@ end)
 toggle(farm,"pickup","Автофарм всех ресурсов")
 toggle(farm,"chop","Автофарм деревьев")
 toggle(farm,"foodFarm","Автофарм еды")
-toggle(farm,"autoUnload","Авторазгрузка")
+toggle(farm,"autoUnload","Авторазгрузка полного мешка")
+local manualUnloadAction
+row(farm,"РАЗГРУЗИТЬ СЕЙЧАС",function() if manualUnloadAction then manualUnloadAction() end end)
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
@@ -319,6 +321,8 @@ local function remember(o,id) if not collected[o] then collected[o]=true;collect
 local lastKind=""
 local blockUntil=0
 local unloadBag=nil
+local manualUnload=false
+local unloadInfo={method="none",candidates={},lastError="",lastResult="",before=0,after=0}
 local function remote(n)
  local folder=RS:FindFirstChild("RemoteEvents");return folder and folder:FindFirstChild(n)
 end
@@ -359,7 +363,7 @@ local function bounded(key,fn)
 end
 local function pickup()
  if not state.cfg.pickup and not state.cfg.chop and not state.cfg.foodFarm then lootStatus="выключен";return false end
- if bring.active or unloading or (state.cfg.autoUnload and unloadBag~=nil) or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
+ if bring.active or unloading or ((state.cfg.autoUnload or manualUnload) and unloadBag~=nil) or os.clock()<blockUntil then lootStatus="пауза разгрузки";return false end
  if pending.loot then lootStatus="ожидание ответа";return false end
  local r=root();if not r then lootStatus="нет персонажа";return false end
  local bag,info=sack();lootStatus=info;if not bag then return false end
@@ -469,7 +473,7 @@ end
 local function chop()
  if not state.cfg.chop then chopStatus="выключено";return false end
  if pending.chop then chopStatus="ожидание ответа";return false end
- if bring.active or unloading or (state.cfg.autoUnload and unloadBag~=nil) or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
+ if bring.active or unloading or ((state.cfg.autoUnload or manualUnload) and unloadBag~=nil) or os.clock()<blockUntil then chopStatus="разгрузка мешка";return false end
  local r=root();if not r then chopStatus="нет персонажа";return false end
  local bag,bagInfo=sack()
  if not bag then chopStatus=bagInfo;return false end
@@ -527,80 +531,148 @@ local function chop()
  end
  return true
 end
--- Unload using the normal game input; no guessed server drop signature.
+-- Resolve actual sack-drop remotes from the runtime; mobile GUI signal fallback.
 local nextUnload=0
+local function loadedSack(fullOnly)
+ local inv=player:FindFirstChild("Inventory");if not inv then return nil end
+ local best,max=nil,0
+ for _,o in ipairs(inv:GetChildren()) do
+  local n,cap=o:GetAttribute("NumberItems"),o:GetAttribute("Capacity")
+  if type(n)=="number" and type(cap)=="number" and n>max and contains(o.Name:lower(),"sack") and (not fullOnly or n>=cap) then best,max=o,n end
+ end
+ return best
+end
+manualUnloadAction=function()
+ if unloading or manualUnload then return end
+ local bag=loadedSack(false)
+ if not bag then notify("Нет заполненного мешка",C.muted);return end
+ manualUnload=true;unloadBag=bag;nextUnload=0;unloadStatus="в очереди"
+end
+local function dropRemotes()
+ local folder=RS:FindFirstChild("RemoteEvents")
+ local out={};unloadInfo.candidates={}
+ if not folder then return out end
+ for _,o in ipairs(folder:GetDescendants()) do
+  if o:IsA("RemoteFunction") or o:IsA("RemoteEvent") then
+   local n=o.Name:lower()
+   if (contains(n,"bag") or contains(n,"sack")) and (contains(n,"unstore") or contains(n,"drop") or contains(n,"unload") or contains(n,"empty") or contains(n,"retrieve")) then
+    local bulk=contains(n,"all") or contains(n,"empty") or contains(n,"unload")
+    out[#out+1]={remote=o,bulk=bulk};unloadInfo.candidates[#unloadInfo.candidates+1]=o.Name..":"..o.ClassName
+   end
+  end
+ end
+ table.sort(out,function(a,b) if a.bulk~=b.bulk then return a.bulk end;return a.remote.Name<b.remote.Name end)
+ return out
+end
 local function equippedBag(bag)
- local char=player.Character
- if not char then return false end
+ local char=player.Character;if not char then return false end
  for _,o in ipairs(char:GetChildren()) do
   local original=o:FindFirstChild("OriginalItem")
   if o==bag or (original and original:IsA("ObjectValue") and original.Value==bag) or (contains(toolName(o),"sack") and toolName(o)==toolName(bag)) then return true end
  end
  return false
 end
+local function findUnstore()
+ local pg=player:FindFirstChild("PlayerGui");if not pg then return nil end
+ for _,o in ipairs(pg:GetDescendants()) do
+  if o:IsA("GuiButton") and not o:IsDescendantOf(gui) then
+   local n=o.Name:lower()
+   local t=o:IsA("TextButton") and o.Text:lower() or ""
+   if contains(n,"unstore") or contains(t,"unstore") or contains(t,"разгруз") or contains(t,"выброс") then
+    local visible=o.Visible;local p=o.Parent
+    while visible and p and p~=pg do if p:IsA("GuiObject") and not p.Visible or p:IsA("LayerCollector") and not p.Enabled then visible=false end;p=p.Parent end
+    if visible then return o end
+   end
+  end
+ end
+end
+local function waitDecrease(bag,before,limit)
+ local deadline=os.clock()+limit
+ local n=bag:GetAttribute("NumberItems")
+ while state.alive and (manualUnload or state.cfg.autoUnload) and type(n)=="number" and n>=before and os.clock()<deadline do
+  RunService.Heartbeat:Wait();n=bag:GetAttribute("NumberItems")
+ end
+ return type(n)=="number" and n<before,n
+end
 local function unload()
- if not state.cfg.autoUnload then unloadBag=nil;unloadStatus="выключена";return false end
- if bring.active or unloading or pending.loot or pending.chop or os.clock()<nextUnload then return false end
- local bag=unloadBag or sack(true);if not bag or not bag.Parent then unloadBag=nil;unloadStatus="мешок не найден";return false end
- local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
- if type(before)~="number" or type(cap)~="number" or cap<=0 or before<=0 or (not unloadBag and before<cap) then unloadBag=nil;unloadStatus="ожидание заполнения";return false end
- unloadBag=bag
+ if not state.cfg.autoUnload and not manualUnload then unloadBag=nil;unloadStatus="выключена";return false end
+ if bring.active or unloading or pending.loot or pending.chop or pending.unload or os.clock()<nextUnload then return false end
+ local bag=unloadBag
+ if not bag or not bag.Parent or (bag:GetAttribute("NumberItems") or 0)<=0 then bag=loadedSack(not manualUnload);unloadBag=bag end
+ if not bag then manualUnload=false;unloadStatus="ожидание заполнения";return false end
+ local before=bag:GetAttribute("NumberItems")
+ if type(before)~="number" or before<=0 then unloadBag=nil;manualUnload=false;return false end
  local items=workspace:FindFirstChild("Items");local r=root()
  if not items or not r then unloadStatus="нет мира или персонажа";return false end
- nextUnload=os.clock()+.15;unloading=true;counts.unloadAttempts=counts.unloadAttempts+1
+ unloading=true;counts.unloadAttempts=counts.unloadAttempts+1;unloadInfo.before=before;unloadInfo.lastError=""
  local seen={};for _,o in ipairs(items:GetChildren()) do seen[o]=true end
- local ok,err=xpcall(function()
-  unloadStatus="экипировка мешка"
-  if not equippedBag(bag) then
-   local eq=remote("EquipItemHandle")
-   if not eq or not eq:IsA("RemoteEvent") then error("EquipItemHandle missing") end
-   eq:FireServer("FireAllClients",bag)
-   local untilEquip=os.clock()+1.5
-   while state.alive and not equippedBag(bag) and os.clock()<untilEquip do RunService.Heartbeat:Wait() end
-   if not equippedBag(bag) then error("sack not equipped") end
-  end
-  if not state.alive or not state.cfg.autoUnload then return end
-  local vim=game:GetService("VirtualInputManager")
-  unloadStatus="выгрузка предметов"
-  -- Aim away from loose objects so F is interpreted as Unstore.
-  local cam=workspace.CurrentCamera
-  if not cam then error("camera missing") end
-  local old=cam.CFrame;local pressed=false
-  local inputOk,inputErr=pcall(function()
-   cam.CFrame=CFrame.lookAt(old.Position,old.Position+Vector3.new(0,1,0.01))
-   RunService.Heartbeat:Wait()
-   vim:SendKeyEvent(true,Enum.KeyCode.F,false,game);pressed=true
-   local deadline=os.clock()+math.clamp(before*.45+1.2,2.6,12)
-   local lastCount=before;local lastProgress=os.clock()
-   while state.alive and state.cfg.autoUnload and os.clock()<deadline and (bag:GetAttribute("NumberItems") or before)>0 do
-    RunService.Heartbeat:Wait()
-    local current=bag:GetAttribute("NumberItems")
-    if type(current)=="number" and current<lastCount then lastCount=current;lastProgress=os.clock() end
-    if os.clock()-lastProgress>2.6 then break end
-   end
-  end)
-  if pressed then pcall(function() vim:SendKeyEvent(false,Enum.KeyCode.F,false,game) end) end
-  pcall(function() cam.CFrame=old end)
-  if not inputOk then error(inputErr) end
-  RunService.Heartbeat:Wait()
-  local after=bag:GetAttribute("NumberItems")
-  if type(after)=="number" and after<before then
-   counts.unloaded=counts.unloaded+before-after;unloadStatus="выгружено "..(before-after);event("unload_ok",before.." -> "..after)
-   if after<=0 then unloadBag=nil end
-  else error("bag count did not decrease") end
- end,function(e) return tostring(e) end)
- -- Prevent pickup of newly dropped objects, including delayed replication.
  local dropPos=r.Position
  local function protect(o)
   if seen[o] then return end
-  local p=(o:IsA("Model") or o:IsA("BasePart")) and part(o)
-  if p and (p.Position-dropPos).Magnitude<=25 then dropped[o]=true;remember(o,stableId(o)) end
+  local p=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
+  if p and (p.Position-dropPos).Magnitude<=30 then dropped[o]=true;remember(o,stableId(o)) end
  end
- for _,o in ipairs(items:GetChildren()) do protect(o) end
  local conn=items.ChildAdded:Connect(function(o) task.defer(function() if o.Parent then pcall(protect,o) end end) end)
- task.delay(.65,function() conn:Disconnect();for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end)
- blockUntil=os.clock()+.75;unloading=false
- if not ok then counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,75);nextUnload=os.clock()+2;error(err) end
+ local ok,err=xpcall(function()
+  local remotes=dropRemotes()
+  local progressed=false
+  for _,entry in ipairs(remotes) do
+   if not state.alive or not (manualUnload or state.cfg.autoUnload) then return end
+   local rm=entry.remote
+   unloadInfo.method=rm.Name;unloadStatus="выгрузка: "..rm.Name
+   local success,result=bounded("unload",function()
+    if rm:IsA("RemoteFunction") then return rm:InvokeServer(bag) else rm:FireServer(bag) end
+   end)
+   unloadInfo.lastResult=tostring(result):sub(1,160)
+   if not success then unloadInfo.lastError=tostring(result):sub(1,160) end
+   local decreased=waitDecrease(bag,before,.55)
+   if decreased then progressed=true;break end
+   if pending.unload then error("drop request pending: "..rm.Name) end
+  end
+  if not progressed then
+   -- Use the actual in-game mobile button when a direct request is unavailable.
+   unloadInfo.method="mobile_gui"
+   if not equippedBag(bag) then
+    local eq=remote("EquipItemHandle")
+    if not eq then error("EquipItemHandle missing; drop remotes="..table.concat(unloadInfo.candidates,",")) end
+    unloadStatus="автоэкипировка"
+    local success,result=bounded("unload",function()
+     if eq:IsA("RemoteEvent") then eq:FireServer("FireAllClients",bag)
+     elseif eq:IsA("RemoteFunction") then return eq:InvokeServer("FireAllClients",bag)
+     else error("unsupported equip class") end
+    end)
+    if not success then error("equip: "..tostring(result)) end
+    local deadline=os.clock()+1.5
+    while state.alive and not equippedBag(bag) and os.clock()<deadline do RunService.Heartbeat:Wait() end
+   end
+   local btn=findUnstore()
+   if not btn then error("mobile Unstore button not found; remotes="..table.concat(unloadInfo.candidates,",")) end
+   if type(firesignal)~="function" then error("Delta firesignal unavailable; remotes="..table.concat(unloadInfo.candidates,",")) end
+   unloadStatus="выгрузка через кнопку"
+   local fired,why=pcall(function() firesignal(btn.Activated) end)
+   if not fired then error("Unstore activation: "..tostring(why)) end
+   local decreased=waitDecrease(bag,before,.65)
+   if not decreased then
+    local fired2,why2=pcall(function() firesignal(btn.MouseButton1Click) end)
+    if not fired2 then error("Unstore click: "..tostring(why2)) end
+    waitDecrease(bag,before,.65)
+   end
+  end
+  local after=bag:GetAttribute("NumberItems");unloadInfo.after=after or -1
+  if type(after)=="number" and after<before then
+   counts.unloaded=counts.unloaded+before-after;unloadStatus="выгружено "..(before-after);event("unload_ok",before.." -> "..after.." | "..unloadInfo.method)
+   if after<=0 then unloadBag=nil;manualUnload=false end
+  else error("NumberItems не уменьшился | "..unloadInfo.method) end
+ end,function(e) return tostring(e) end)
+ for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end
+ task.delay(.6,function() conn:Disconnect();for _,o in ipairs(items:GetChildren()) do pcall(protect,o) end end)
+ unloading=false;blockUntil=os.clock()+.65
+ nextUnload=os.clock()+.08
+ if not ok then
+  unloadInfo.lastError=err;counts.unloadFailed=counts.unloadFailed+1;unloadStatus="ошибка: "..err:sub(1,100)
+  manualUnload=false;unloadBag=nil;nextUnload=os.clock()+3
+  error(err)
+ end
  return true
 end
 -- Reject vegetation by names, descendants, tags and growth metadata before checking portability.
@@ -674,7 +746,7 @@ end
 -- Move eligible loaded items within the selected radius into concentric rings.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
- state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false
+ state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
  bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
@@ -707,14 +779,14 @@ bringAction=function()
    bring.total=#queue;event("bring_start","eligible="..#queue.." filter="..bring.filter)
    -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
    local rings={}
-   local ringRadius=10
+   local ringRadius=5.5
    local idx=1
    local orientation=math.atan2(r.CFrame.LookVector.Z,r.CFrame.LookVector.X)
    while idx<=#queue do
     local members={};local arcSum=0;local maxWidth=0
     while idx<=#queue do
      local entry=queue[idx]
-     local arc=2*math.asin(math.clamp((entry.width+1.5)/(2*ringRadius),0,.98))
+     local arc=2*math.asin(math.clamp((entry.width+.65)/(2*ringRadius),0,.98))
      if #members>0 and arcSum+arc>math.pi*2 then break end
      members[#members+1]={entry=entry,arc=arc}
      arcSum=arcSum+arc;maxWidth=math.max(maxWidth,entry.width);idx=idx+1
@@ -728,7 +800,7 @@ bringAction=function()
     end
     rings[#rings+1]={count=#members,radius=ringRadius}
     local nextWidth=idx<=#queue and queue[idx].width or maxWidth
-    ringRadius=ringRadius+(maxWidth+nextWidth)/2+2.5
+    ringRadius=ringRadius+(maxWidth+nextWidth)/2+.8
    end
    bring.rings=rings
    local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={items,player.Character}
@@ -774,7 +846,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=11,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=12,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -788,7 +860,7 @@ row(diag,"Копировать отчёт JSON",function()
  end
 end)
 row(diag,"Сканировать мир повторно",function() task.spawn(function() guard("rescan",rescan) end) end)
-row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false;bring.cancel=true;notify("Автоматизация остановлена",C.green) end)
+row(diag,"Остановить модули",function() state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false;manualUnload=false;unloadBag=nil;bring.cancel=true;notify("Автоматизация остановлена",C.green) end)
 local lastLog=statusRow(diag,"Последнее событие: —")
 local footer=label(panel,"Ошибки: 0  •  ожидание",11,UDim2.fromOffset(12,332),UDim2.fromOffset(305,23),C.muted)
 local drag,origin,initial
@@ -814,7 +886,7 @@ end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
 gated("pickup",.015,function() return not bring.active and (state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm) end,pickup)
-gated("unload",.05,function() return state.cfg.autoUnload and not bring.active end,unload)
+gated("unload",.05,function() return (state.cfg.autoUnload or manualUnload) and not bring.active end,unload)
 gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
  local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
@@ -831,7 +903,7 @@ loop("hud",1,function()
  farmCount.Text="Брёвна: "..counts.woodCollected.." | деревья: "..counts.treesFelled.." | удары: "..counts.chopAttempts
  treeStatus.Text="Деревья: "..(state.cfg.chop and chopStatus or "выключено")
  foodLabel.Text="Еда собрана: "..counts.foodCollected
- unloadLabel.Text="Разгрузка: "..(state.cfg.autoUnload and unloadStatus or "выключена")
+ unloadLabel.Text="Разгрузка: "..unloadStatus
  local e=state.events[#state.events];lastLog.Text=e and (e.kind..": "..e.message):sub(1,60) or "Последнее событие: —"
  for _,paint in pairs(togglePainters) do paint() end
  fit()
