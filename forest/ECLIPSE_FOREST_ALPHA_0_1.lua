@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.8.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.9.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.8.0-ALPHA"
+local VERSION = "0.9.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -166,6 +166,7 @@ toggle(farm,"autoUnload","Авторазгрузка")
 local bringAction
 local bringModes={{key="All",name="Всё",w=54},{key="Wood",name="Дрова",w=65},{key="Food",name="Еда",w=56},{key="Fuel",name="Топливо",w=78},{key="Scrap",name="Металл",w=74},{key="Rare",name="Ценности",w=88},{key="Other",name="Другое",w=73}}
 state.cfg.bringFilters={All=true}
+state.cfg.bringRadius=2000
 statusRow(bringPage,"Категории • листай вправо")
 order=order+1
 local chips=new("ScrollingFrame",bringPage,{BackgroundTransparency=1,BorderSizePixel=0,Size=UDim2.new(1,-5,0,38),CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,LayoutOrder=order,ClipsDescendants=true})
@@ -189,7 +190,7 @@ for i,m in ipairs(bringModes) do
  b.LayoutOrder=i;chipButtons[key]=b
 end
 paintChips()
-local bringButton=row(bringPage,"ПРИТЯНУТЬ В ЛИНИЮ",function() if bringAction then bringAction() end end)
+local bringButton=row(bringPage,"ПРИТЯНУТЬ ВОКРУГ СЕБЯ",function() if bringAction then bringAction() end end)
 bringButton.BackgroundColor3=C.accent
 local farmStatus=statusRow(farm,"Мешок: —")
 local farmCount=statusRow(farm,"Собрано: 0")
@@ -198,7 +199,7 @@ local unloadLabel=statusRow(farm,"Разгрузка: выключена")
 local foodLabel=statusRow(farm,"Еда: 0")
 local bringLabel=statusRow(bringPage,"Притягивание: ожидание")
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
-statusRow(bringPage,"Без кустов • без мешка • вся карта*")
+statusRow(bringPage,"Без кустов • без мешка • 2000 studs")
 statusRow(bringPage,"* Только загруженные объекты")
 state.cfg.foodRadius=600;state.cfg.treeRadius=600;state.cfg.lootOther=true
 local function register(obj)
@@ -344,7 +345,7 @@ local function bounded(key,fn)
   if pending[key]==call then pending[key]=nil end
  end)
  local deadline=os.clock()+4
- while state.alive and not call.done and os.clock()<deadline do task.wait(.05) end
+ while state.alive and not call.done and os.clock()<deadline do task.wait(.02) end
  if not call.done then return false,"request timeout; pending" end
  return call.ok,call.result
 end
@@ -378,7 +379,7 @@ local function pickup()
  local ok,result=bounded("loot",function() return store:InvokeServer(bag,chosen) end)
  if not ok then counts.errors=counts.errors+1;cooldown[chosen]=os.clock()+12;error("bag "..name..": "..tostring(result)) end
  local deadline=os.clock()+1.25;local after=bag:GetAttribute("NumberItems")
- while state.alive and type(after)=="number" and after<=before and os.clock()<deadline do task.wait(.04);after=bag:GetAttribute("NumberItems") end
+ while state.alive and type(after)=="number" and after<=before and os.clock()<deadline do task.wait(.02);after=bag:GetAttribute("NumberItems") end
  if type(after)=="number" and after>before then
   remember(chosen,identity);counts.confirmed=counts.confirmed+1;lastKind=kind;if kind=="Food" then counts.foodCollected=counts.foodCollected+1 end;if kind=="Wood" then counts.woodCollected=counts.woodCollected+1 end;counts.byCategory[kind]=(counts.byCategory[kind] or 0)+1
   event("loot_ok",name.." | sack "..before.." -> "..after)
@@ -496,7 +497,7 @@ local function chop()
  local id
  if mode=="dynamic" then local ok,v=pcall(h.GetHitRegId);if ok and v~=nil then id=v else mode="compat" end end
  treeInfo.method=mode
- treeCooldown[best]=os.clock()+.32;counts.chopAttempts=counts.chopAttempts+1
+ treeCooldown[best]=os.clock()+.18;counts.chopAttempts=counts.chopAttempts+1
  chopStatus=name.." | "..math.floor(dist).." studs"
  local ok,result=bounded("chop",function()
   if mode=="dynamic" then return dmg:InvokeServer(best,axe,id,r.CFrame,true) end
@@ -504,8 +505,8 @@ local function chop()
  end)
  treeInfo.lastResult=tostring(result):sub(1,120)
  if not ok then failures[best]=(failures[best] or 0)+1;treeCooldown[best]=os.clock()+4;error("chop "..name.." "..mode..": "..tostring(result)) end
- local deadline=os.clock()+.34;local after=health(best)
- while state.alive and best:IsDescendantOf(workspace) and (not before or not after or after>=before) and os.clock()<deadline do task.wait(.04);after=health(best) end
+ local deadline=os.clock()+.26;local after=health(best)
+ while state.alive and best:IsDescendantOf(workspace) and (not before or not after or after>=before) and os.clock()<deadline do task.wait(.02);after=health(best) end
  if not best:IsDescendantOf(workspace) or (after and after<=0) then
   counts.treesFelled=counts.treesFelled+1;counts.chopObserved=counts.chopObserved+1;event("tree_felled",name)
  elseif before and after and after<before then
@@ -650,12 +651,12 @@ end
 local function skip(reason)
  bring.skipped=bring.skipped+1;bring.reasons[reason]=(bring.reasons[reason] or 0)+1
 end
--- Move only eligible loaded items into a single line ahead of the player.
+-- Move eligible loaded items within 2000 studs into concentric rings.
 bringAction=function()
  if bring.active then bring.cancel=true;bring.status="остановка";return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.autoUnload=false
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.status="подготовка"
+ bring.active=true;bring.cancel=false;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
   guard("bring",function()
@@ -669,31 +670,47 @@ bringAction=function()
    if not startDrag or not startDrag:IsA("RemoteEvent") or not stopDrag or not stopDrag:IsA("RemoteEvent") then error("drag remotes missing") end
    local r=root();if not r then error("character missing") end
    local queue={}
+   local center=r.Position
+   local radius=state.cfg.bringRadius
    for _,o in ipairs(items:GetChildren()) do
-    local p,k=movable(o,items,true)
-    if p then
-     local size=o:IsA("Model") and o:GetExtentsSize() or p.Size
-     queue[#queue+1]={object=o,kind=k,width=math.clamp(math.max(size.X,size.Z),2.8,12),height=math.clamp(size.Y/2,.5,5)}
-    else skip(k) end
+    local rawPart=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
+    if rawPart and (rawPart.Position-center).Magnitude>radius then skip("outside_2000")
+    else
+     local p,k=movable(o,items,true)
+     if p then
+      local size=o:IsA("Model") and o:GetExtentsSize() or p.Size
+      queue[#queue+1]={object=o,kind=k,width=math.clamp(math.max(size.X,size.Z),2.8,16),height=math.clamp(size.Y/2,.5,8),distance=(p.Position-center).Magnitude}
+     else skip(k) end
+    end
    end
-   table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.object.Name~=b.object.Name then return a.object.Name<b.object.Name end;return false end)
+   table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.width~=b.width then return a.width>b.width end;return a.distance<b.distance end)
    bring.total=#queue;event("bring_start","eligible="..#queue.." filter="..bring.filter)
-   -- Fixed orientation at activation. Keep a single row with spacing adjusted to item dimensions.
-   local look=Vector3.new(r.CFrame.LookVector.X,0,r.CFrame.LookVector.Z)
-   if look.Magnitude<.01 then look=Vector3.new(0,0,-1) else look=look.Unit end
-   local right=look:Cross(Vector3.new(0,1,0)).Unit
-   local center=r.Position+look*10
-   local width=0;for _,entry in ipairs(queue) do width=width+entry.width+1.2 end
-   local cursor=-width/2
+   -- Size-aware concentric rings: keep the player's immediate space clear.
+   local ringRadius=9
+   local ringWidth=0
+   local usedAngle=0
+   local orientation=math.atan2(r.CFrame.LookVector.Z,r.CFrame.LookVector.X)
+   local function nextSlot(width)
+    local arc=2*math.asin(math.clamp((width+1.2)/(2*ringRadius),0,.98))
+    if usedAngle+arc>math.pi*2 then
+     ringRadius=ringRadius+math.max(ringWidth,width)+2
+     ringWidth=0;usedAngle=0
+     orientation=orientation+.35
+     arc=2*math.asin(math.clamp((width+1.2)/(2*ringRadius),0,.98))
+    end
+    local angle=orientation+usedAngle+arc/2
+    usedAngle=usedAngle+arc;ringWidth=math.max(ringWidth,width)
+    return center+Vector3.new(math.cos(angle)*ringRadius,0,math.sin(angle)*ringRadius)
+   end
    local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={items,player.Character}
    local verify={}
    for i,entry in ipairs(queue) do
     if not state.alive or bring.cancel then break end
     local o=entry.object
     local p,reason=movable(o,items,false)
-    local horizontal=center+right*(cursor+entry.width/2)
-    cursor=cursor+entry.width+1.2
+    if p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_2000" end
     if p then
+     local horizontal=nextSlot(entry.width)
      bring.attempted=bring.attempted+1;bring.status=string.format("%d/%d",i,#queue)
      local hit=workspace:Raycast(horizontal+Vector3.new(0,15,0),Vector3.new(0,-65,0),params)
      local target=Vector3.new(horizontal.X,hit and (hit.Position.Y+entry.height+.25) or (center.Y+1),horizontal.Z)
@@ -718,7 +735,7 @@ bringAction=function()
   end)
   if bring.status=="подготовка" then bring.status="не запущено" elseif bring.status:find("/") then bring.status="прервано" end
   bring.active=false
-  if state.alive then bringButton.Text="ПРИТЯНУТЬ В ЛИНИЮ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
+  if state.alive then bringButton.Text="ПРИТЯНУТЬ ВОКРУГ СЕБЯ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
  end)
 end
 local function export()
@@ -726,7 +743,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=8,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=9,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -765,9 +782,9 @@ local function gated(name,period,active,fn)
 end
 local function espActive() for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
 gated("esp",.65,espActive,draw)
-gated("pickup",.05,function() return not bring.active and (state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm) end,pickup)
+gated("pickup",.015,function() return not bring.active and (state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm) end,pickup)
 gated("unload",.2,function() return state.cfg.autoUnload and not bring.active end,unload)
-gated("chop",.08,function() return state.cfg.chop and not bring.active end,chop)
+gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
  local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
 end)
