@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.18.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.19.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.18.0-ALPHA"
+local VERSION = "0.19.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -216,6 +216,8 @@ local speedLabel=statusRow(farm,"Скорость: —")
 statusRow(farm,"Радиус фарма: 1200 studs")
 local bringLabel=statusRow(bringPage,"Притягивание: ожидание")
 local bringProgress=statusRow(bringPage,"Перемещено: 0 • Пропущено: 0")
+toggle(bringPage,"wideStream","Подгрузка дальних зон")
+state.cfg.wideStream=true
 statusRow(bringPage,"Без кустов • без мешка")
 
 state.cfg.foodRadius=1200;state.cfg.scrapRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
@@ -376,7 +378,7 @@ local queueFolder=nil
 local queueAt=0
 local queueOrigin=nil
 local queueIndex=1
-local metalStats={batchSize=3,batches=0,lastMs=0,lastConfirmed=0,queue=0}
+local metalStats={batchSize=3,maxBatchSize=6,batches=0,lastMs=0,lastConfirmed=0,queue=0}
 local function farmActive() return state.cfg.pickup or state.cfg.chop or state.cfg.foodFarm or state.cfg.anyFoodFarm or state.cfg.scrapFarm end
 local function extraFood(o)
  for _,key in ipairs({"Food","HungerRestore","Hunger","FoodValue","HungerValue","Edible","IsFood","Nutrition","RestoreHunger"}) do
@@ -420,7 +422,7 @@ local function pickup()
  if not store or not store:IsA("RemoteFunction") then lootStatus="API мешка не найден";return false end
  local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
  if type(before)~="number" or type(cap)~="number" or cap<=before then return false end
- if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>.6 then rebuildMetalQueue(items,r) end
+ if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>.6 or (queueIndex>#metalQueue and os.clock()-queueAt>.12) then rebuildMetalQueue(items,r) end
  local batch={};local maxBatch=math.min(metalStats.batchSize,cap-before)
  while #batch<maxBatch and queueIndex<=#metalQueue do
   local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
@@ -450,7 +452,7 @@ local function pickup()
  end
  -- Confirm the group by the actual bag count; don't credit failed requests.
  local after=bag:GetAttribute("NumberItems")
- local settle=os.clock()+.6
+ local settle=os.clock()+.4
  while state.alive and type(after)=="number" and after<before+#batch and os.clock()<settle do
   local allGone=true
   for _,e in ipairs(batch) do if e.ok and e.o.Parent==items then allGone=false;break end end
@@ -483,7 +485,7 @@ local function pickup()
  end
  if delta>credited then counts.byCategory.Unknown=(counts.byCategory.Unknown or 0)+delta-credited end
  metalStats.lastConfirmed=delta;metalStats.lastMs=math.floor((os.clock()-started)*1000+.5)
- if delta==#batch then metalStats.batchSize=math.min(3,metalStats.batchSize+1)
+ if delta==#batch then metalStats.batchSize=math.min(metalStats.maxBatchSize,metalStats.batchSize+1)
  elseif delta<#batch then metalStats.batchSize=math.max(1,metalStats.batchSize-1) end
  event("farm_batch",string.format("confirmed=%d/%d in %dms; identified=%d",delta,#batch,metalStats.lastMs,credited))
  if pending.loot==marker then pending.loot=nil end
@@ -820,10 +822,14 @@ local function vegetation(o,deep)
  end
  return false
 end
+local itemContainerNames={items=true,droppeditems=true,worlditems=true,looseitems=true,spawneditems=true,lootitems=true,grounditems=true,physicalitems=true,interactableitems=true,pickupitems=true,collectibleitems=true}
+local function itemContainer(o)
+ return o and o:IsA("Folder") and itemContainerNames[o.Name:lower():gsub("[%s_%-]","")]==true
+end
 local function inItemFolder(o,items)
  local p=o.Parent
  while p and p~=workspace do
-  if p==items or p:IsA("Folder") and (p.Name:lower()=="items" or p.Name:lower()=="droppeditems" or p.Name:lower()=="worlditems" or p.Name:lower()=="looseitems") then return true end
+  if p==items or itemContainer(p) then return true end
   if not p:IsA("Folder") then return false end
   p=p.Parent
  end
@@ -890,6 +896,33 @@ bringAction=function()
    local scanSeen={}
    local totalPasses=0
    local quiet=0
+   local stream={enabled=false,requests=0,returned=0,errors=0,done=true}
+   bring.stream=stream
+   local streaming=false;pcall(function() streaming=workspace.StreamingEnabled end)
+   if state.cfg.wideStream and radius==0 and streaming then
+    stream.enabled=true;stream.done=false
+    local targetRadius=512;pcall(function() targetRadius=math.clamp(workspace.StreamingTargetRadius,128,1024) end)
+    -- Temporary, bounded requests to Roblox; not a server-side map unlock.
+    local points={}
+    for ring=1,3 do
+     for sector=0,7 do
+      local angle=sector*math.pi/4+(ring%2)*math.pi/8
+      points[#points+1]=center+Vector3.new(math.cos(angle)*targetRadius*ring,0,math.sin(angle)*targetRadius*ring)
+     end
+    end
+    task.spawn(function()
+     for _,point in ipairs(points) do
+      if not state.alive or bring.cancel or not bring.active then break end
+      stream.requests=stream.requests+1
+      local ok,err=pcall(function() player:RequestStreamAroundAsync(point,.65) end)
+      if ok then stream.returned=stream.returned+1 else stream.errors=stream.errors+1;stream.lastError=tostring(err):sub(1,140);break end
+      RunService.Heartbeat:Wait()
+     end
+     stream.done=true
+    end)
+   end
+   local scanDeadline=os.clock()+25
+   local rejectedOnce={}
    repeat
    if not state.alive or bring.cancel then break end
    totalPasses=totalPasses+1;bring.passes=totalPasses
@@ -901,8 +934,7 @@ bringAction=function()
    -- Re-discover item containers each pass, including newly opened map regions.
    for _,v in ipairs(workspace:GetDescendants()) do
     if v:IsA("Folder") then
-     local n=v.Name:lower()
-     if (n=="items" or n=="droppeditems" or n=="worlditems" or n=="looseitems") and not folderSeen[v] then folderSeen[v]=true;folders[#folders+1]=v end
+     if itemContainer(v) and not folderSeen[v] then folderSeen[v]=true;folders[#folders+1]=v end
     end
    end
    while folderIndex<=#folders do
@@ -919,7 +951,7 @@ bringAction=function()
    for index,o in ipairs(objects) do
     if not state.alive or bring.cancel then return false end
     if index%64==0 then RunService.Heartbeat:Wait() end
-    if unique[o] or attemptedThisRun[o] then continue end
+    if unique[o] or attemptedThisRun[o] or rejectedOnce[o] then continue end
     unique[o]=true
     if not scanSeen[o] then scanSeen[o]=true;bring.discovered=bring.discovered+1 end
     local rawPart=(o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and part(o)
@@ -931,13 +963,16 @@ bringAction=function()
      elseif p then
       local size=o:IsA("Model") and o:GetExtentsSize() or p.Size
       queue[#queue+1]={object=o,kind=k,width=math.clamp(math.max(size.X,size.Z),2.8,16),height=math.clamp(size.Y/2,.5,8),distance=(p.Position-center).Magnitude}
-     else skip(k,o) end
+     else
+      if k~="anchored_or_no_part" and k~="anchored_child" then rejectedOnce[o]=true end
+      skip(k,o)
+     end
     end
    end
    table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.width~=b.width then return a.width>b.width end;return a.distance<b.distance end)
    bring.total=bring.total+#queue;bring.newItems=bring.newItems+#queue
    event("bring_scan","pass="..totalPasses.." eligible="..#queue.." discovered="..bring.discovered.." already_near="..bring.alreadyNear)
-   if #queue==0 then quiet=quiet+1;task.wait(.4) else
+   if #queue==0 then quiet=quiet+1;task.wait(stream.done and .2 or .35) else
    quiet=0
    -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
    local rings={}
@@ -999,9 +1034,9 @@ bringAction=function()
      if ok and moved then verify[#verify+1]={object=o,target=target} elseif not ok then bring.errors=bring.errors+1;event("bring_error",tostring(err):sub(1,120)) end
      -- The next item starts on the next heartbeat; no fixed per-item sleep.
     else skip(reason) end
-    if i%32==0 then RunService.Heartbeat:Wait() end
+    if i%64==0 then RunService.Heartbeat:Wait() end
    end
-   task.wait(.25)
+   task.wait(.15)
    for _,v in ipairs(verify) do
     local q=inItemFolder(v.object,items) and part(v.object)
     if q and (Vector3.new(q.Position.X,0,q.Position.Z)-Vector3.new(v.target.X,0,v.target.Z)).Magnitude<4 then
@@ -1009,7 +1044,7 @@ bringAction=function()
     else bring.unconfirmed=bring.unconfirmed+1 end
    end
    end
-   until quiet>=2 or totalPasses>=5 or not state.alive or bring.cancel
+   until (stream.done and quiet>=3) or os.clock()>=scanDeadline or totalPasses>=60 or not state.alive or bring.cancel
    bring.status=bring.cancel and "остановлено" or "завершено"
    event("bring_end",string.format("observed=%d unconfirmed=%d errors=%d",bring.observed,bring.unconfirmed,bring.errors))
    return true
@@ -1024,7 +1059,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=18,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=19,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1079,7 +1114,7 @@ loop("hud",1,function()
  footer.TextColor3=state.errors>0 and C.red or C.muted
  espStatus.Text=string.format("ESP: %d/%d • 1200 studs",espInfo.labels,espInfo.candidates)
  bringLabel.Text=string.format("Статус: %s (%d/%d)",bring.status,bring.attempted,bring.total)
- bringProgress.Text=string.format("Новых: %d • Уже рядом: %d",bring.observed,bring.alreadyNear or 0)
+ bringProgress.Text=string.format("Новых: %d • Найдено: %d",bring.observed,bring.discovered or 0)
  farmStatus.Text="Мешок: "..(farmActive() and lootStatus or "фарм выключен")
  farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." • Еда: "..counts.foodCollected
  woodLabel.Text="Брёвна: "..counts.woodCollected.." • Деревья: "..counts.treesFelled
