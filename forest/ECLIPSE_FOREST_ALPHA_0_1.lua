@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.19.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.20.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.19.0-ALPHA"
+local VERSION = "0.20.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -145,6 +145,8 @@ local function groupToggle(p,txt,keys)
  b=row(p,txt,function() local on=not enabled();for _,k in ipairs(keys) do state.cfg[k]=on end;paint() end);togglePainters[txt]=paint;paint()
 end
 groupToggle(esp,"Все предметы",{"chest","rare","resource","food","other"})
+row(esp,"ТП К БЛИЖАЙШЕМУ СУНДУКУ",function() if state.chestTeleport then state.chestTeleport() end end).BackgroundColor3=C.accent
+state.chestLabel=statusRow(esp,"Посещено сундуков: 0")
 toggle(esp,"enemy","Враги")
 toggle(esp,"child","Пропавшие дети")
 toggle(esp,"tree","Деревья")
@@ -1054,12 +1056,108 @@ bringAction=function()
   if state.alive then bringButton.Text="ПРИТЯНУТЬ ВОКРУГ СЕБЯ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,C.green) end
  end)
 end
+-- Chest navigation history survives streaming out/in during this run.
+state.chestNav={visited=0,busy=false,status="ожидание",found=0}
+do
+ local visitedObjects=setmetatable({},{__mode="k"})
+ local visitedIds={}
+ local visitedPositions={}
+ local function chestRoot(o)
+  if not (o:IsA("Model") or o:IsA("BasePart")) then return nil end
+  local best=nil
+  local p=o
+  while p and p~=workspace do
+   if p:IsA("Model") or p:IsA("BasePart") then
+    local n=p.Name:lower()
+    if contains(n,"chest") and not contains(n,"chestplate") and not contains(n,"chest plate") then best=p end
+    if p:IsA("Model") and (Players:GetPlayerFromCharacter(p) or p:FindFirstChildOfClass("Humanoid")) then return nil end
+   end
+   p=p.Parent
+  end
+  return best
+ end
+ local function chestPosition(o)
+  if o:IsA("Model") then return o:GetPivot().Position end
+  return o.Position
+ end
+ local function visited(o,pos)
+  if visitedObjects[o] then return true end
+  local id=stableId(o)
+  if id and visitedIds[id] then return true end
+  for _,v in ipairs(visitedPositions) do
+   if (v-pos).Magnitude<=3 then return true end
+  end
+  return false
+ end
+ local function navigate()
+  if bring.active or unloading or pending.loot or pending.chop or pending.unload then notify("Дождись окончания текущего действия",C.muted);return false end
+  local r=root();local char=player.Character
+  if not r or not char then error("character missing") end
+  local best,bestPos,bestDistance=nil,nil,math.huge
+  local seen={}
+  local found=0
+  for i,o in ipairs(workspace:GetDescendants()) do
+   if not state.alive then return false end
+   if contains(o.Name:lower(),"chest") then
+    local chest=chestRoot(o)
+    if chest and not seen[chest] then
+     seen[chest]=true
+     local p=part(chest)
+     if p then
+      found=found+1
+      local pos=chestPosition(chest)
+      local d=(pos-r.Position).Magnitude
+      if not visited(chest,pos) and d<bestDistance then best,bestPos,bestDistance=chest,pos,d end
+     end
+    end
+   end
+   if i%600==0 then RunService.Heartbeat:Wait() end
+  end
+  state.chestNav.found=found
+  if not best or not best:IsDescendantOf(workspace) then
+   state.chestNav.status="нет новых";notify("Новых загруженных сундуков нет",C.muted);return false
+  end
+  r=root();char=player.Character
+  if not r or not char then return false end
+  local size=best:IsA("Model") and best:GetExtentsSize() or best.Size
+  local direction=Vector3.new(r.Position.X-bestPos.X,0,r.Position.Z-bestPos.Z)
+  if direction.Magnitude<.1 then direction=Vector3.new(0,0,1) else direction=direction.Unit end
+  local offset=math.clamp(math.max(size.X,size.Z)/2+3,4,12)
+  local side=bestPos+direction*offset
+  local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={char,best}
+  local hit=workspace:Raycast(side+Vector3.new(0,12,0),Vector3.new(0,-35,0),params)
+  local humanoid=char:FindFirstChildOfClass("Humanoid")
+  local height=r.Size.Y/2+(humanoid and humanoid.HipHeight or 2)+.25
+  local target=Vector3.new(side.X,hit and hit.Position.Y+height or bestPos.Y+3,side.Z)
+  local look=Vector3.new(bestPos.X,target.Y,bestPos.Z)
+  char:PivotTo(CFrame.lookAt(target,look))
+  RunService.Heartbeat:Wait()
+  local actual=root()
+  if not actual or (actual.Position-target).Magnitude>12 then state.chestNav.status="не подтверждено";notify("ТП не подтверждён",C.red);return false end
+  visitedObjects[best]=true;local id=stableId(best);if id then visitedIds[id]=true end
+  visitedPositions[#visitedPositions+1]=bestPos
+  state.chestNav.visited=state.chestNav.visited+1
+  state.chestNav.status="посещён";state.chestNav.last=best.Name
+  event("chest_tp",best.Name.." distance="..math.floor(bestDistance))
+  notify("Сундук №"..state.chestNav.visited.." • "..best.Name,C.green)
+  return true
+ end
+ state.chestTeleport=function()
+  if state.chestNav.busy then return end
+  state.chestNav.busy=true;state.chestNav.status="поиск"
+  task.spawn(function()
+   guard("chest_tp",navigate)
+   state.chestNav.busy=false
+   if state.alive then state.chestLabel.Text="Посещено: "..state.chestNav.visited.." • найдено: "..state.chestNav.found end
+  end)
+ end
+end
 local function export()
  local categories={};local modules={}
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=19,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=20,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
