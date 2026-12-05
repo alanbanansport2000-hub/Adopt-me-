@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.24.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.25.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.24.0-ALPHA"
+local VERSION = "0.25.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -193,7 +193,7 @@ lightBtn=row(esp,"Полная яркость · ВЫКЛ",function()
  else restoreLight() end
  lightBtn.Text="Полная яркость · "..(state.cfg.light and "ВКЛ" or "ВЫКЛ")
 end)
-toggle(farm,"chop","Автофарм деревьев")
+toggle(farm,"chop","Автофарм деревьев и мебели")
 toggle(farm,"scrapFarm","Автофарм металла")
 toggle(farm,"foodFarm","Автофарм еды")
 toggle(farm,"fuelFarm","Автофарм топлива")
@@ -248,6 +248,7 @@ local farmStatus=statusRow(farm,"Мешок: —")
 local farmCount=statusRow(farm,"Металл: 0 • Еда: 0")
 state.fuelLabel=statusRow(farm,"Топливо собрано: 0")
 local woodLabel=statusRow(farm,"Брёвна: 0 • Деревья: 0")
+state.furnitureLabel=statusRow(farm,"Мебель собрано: 0")
 local treeStatus=statusRow(farm,"Рубка: выключена")
 local unloadLabel=statusRow(farm,"Разгрузка: выключена")
 local speedLabel=statusRow(farm,"Скорость: —")
@@ -376,7 +377,7 @@ local function draw()
  return true
 end
 -- Collection protocol observed in public community scripts; runtime verification required.
-local counts={attempts=0,confirmed=0,unconfirmed=0,errors=0,byCategory={},chopAttempts=0,chopObserved=0,woodCollected=0,treesFelled=0,chopUnconfirmed=0,foodCollected=0,unloaded=0,unloadAttempts=0,unloadFailed=0}
+local counts={attempts=0,confirmed=0,unconfirmed=0,errors=0,byCategory={},chopAttempts=0,chopObserved=0,woodCollected=0,furnitureCollected=0,treesFelled=0,chopUnconfirmed=0,foodCollected=0,unloaded=0,unloadAttempts=0,unloadFailed=0}
 state.loot=counts
 local lootStatus,chopStatus="выключен","выключена"
 local cooldown=setmetatable({},{__mode="k"})
@@ -406,10 +407,26 @@ local function remote(n)
  local folder=RS:FindFirstChild("RemoteEvents");return folder and folder:FindFirstChild(n)
 end
 local scrapNames={["bolt"]=true,["sheet metal"]=true,["metal sheet"]=true,["tire"]=true,["tyre"]=true,["metal chair"]=true,["old radio"]=true,["old car engine"]=true,["washing machine"]=true,["gears"]=true,["ufo junk"]=true,["ufo component"]=true,["ufo scrap"]=true,["cultist experiment"]=true,["cultist prototype"]=true,["broken microwave"]=true,["broken fan"]=true}
+local function woodFurniture(o)
+ local n=o.Name:lower()
+ if scrapNames[n] or contains(n,"metal") or contains(n,"iron") or contains(n,"steel") or contains(n,"scrap") then return false end
+ for _,key in ipairs({"ScrapValue","Scrap"}) do local v=o:GetAttribute(key);if v==true or (type(v)=="number" and v>0) then return false end end
+ local material=o:GetAttribute("Material") or o:GetAttribute("FurnitureMaterial")
+ if type(material)=="string" then
+  local m=material:lower()
+  if contains(m,"metal") or contains(m,"iron") or contains(m,"steel") then return false end
+ end
+ if n=="chair" or n=="table" or n=="stool" or n=="bench" or n=="wooden chair" or n=="wooden table" or n=="wooden stool" or n=="wooden bench" or n=="wood chair" or n=="wood table" then return true end
+ local furniture=contains(n,"chair") or contains(n,"table") or contains(n,"stool") or contains(n,"bench") or contains(n,"shelf") or contains(n,"cabinet") or contains(n,"dresser") or contains(n,"bookcase") or contains(n,"wardrobe") or contains(n,"bed") or contains(n,"furniture")
+ if not furniture then return false end
+ if contains(n,"wood") or (type(material)=="string" and contains(material:lower(),"wood")) then return true end
+ local p=part(o)
+ return p~=nil and (p.Material==Enum.Material.Wood or p.Material==Enum.Material.WoodPlanks)
+end
 local function itemKind(o)
  local n=o.Name:lower()
  local function positive(key) local v=o:GetAttribute(key);return v==true or (type(v)=="number" and v>0) end
- if n=="log" or n=="wood" or n=="chair" then return "Wood" end
+ if n=="log" or n=="wood" or woodFurniture(o) then return "Wood" end
  if positive("BurnFuel") or n=="coal" or n=="fuel canister" or n=="oil barrel" or n=="biofuel" or n=="gas canister" then return "Fuel" end
  if scrapNames[n] or positive("ScrapValue") or positive("Scrap") or contains(n,"scrap") or contains(n,"junk") or contains(n,"broken") or n=="bolt" or n=="sheet metal" or n=="tyre" or n=="old radio" or n=="old car engine" or n=="washing machine" then return "Scrap" end
  if positive("Food") or positive("HungerRestore") or contains(n,"berry") or contains(n,"berries") or contains(n,"meat") or contains(n,"morsel") or contains(n,"steak") or contains(n,"cake") or contains(n,"sandwich") or contains(n,"stew") or contains(n,"fish") or n=="apple" or n=="carrot" or n=="chilli" or n=="chili" or n=="pumpkin" or n=="corn" then return "Food" end
@@ -461,7 +478,7 @@ end
 local function eligibleKind(o,k)
  local n=o.Name:lower()
  if contains(n,"bush") or contains(n,"shrub") or contains(n,"plant") or contains(n,"chest") or contains(n,"lost child") then return false end
- return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or (state.cfg.fuelFarm and k=="Fuel") or ((state.cfg.foodFarm) and k=="Food") or (state.cfg.chop and k=="Wood" and (n=="log" or n=="wood"))
+ return (state.cfg.pickup and state.cfg["loot"..k]) or (state.cfg.scrapFarm and k=="Scrap") or (state.cfg.fuelFarm and k=="Fuel") or ((state.cfg.foodFarm) and k=="Food") or (state.cfg.chop and k=="Wood")
 end
 local queueMode=""
 local function modeSignature() return tostring(state.cfg.pickup)..tostring(state.cfg.chop)..tostring(state.cfg.foodFarm)..tostring(state.cfg.scrapFarm)..tostring(state.cfg.fuelFarm) end
@@ -506,7 +523,7 @@ local function pickup()
   local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
   local p=inItemFolder(o,items) and part(o)
   if p and not p.Anchored and not (p.AssemblyRootPart and p.AssemblyRootPart.Anchored) and eligibleKind(o,target.k) and (p.Position-r.Position).Magnitude<=state.cfg.scrapRadius and not seenItem(o) and os.clock()>=(cooldown[o] or 0) then
-   batch[#batch+1]={o=o,id=stableId(o),name=o.Name,kind=target.k,done=false}
+   batch[#batch+1]={o=o,id=stableId(o),name=o.Name,kind=target.k,furniture=target.k=="Wood" and woodFurniture(o),done=false}
    cooldown[o]=os.clock()+3
   end
  end
@@ -559,7 +576,7 @@ local function pickup()
  for _,entry in ipairs(batch) do
   if entry.confirmed then
    local k=entry.kind;counts.byCategory[k]=(counts.byCategory[k] or 0)+1
-   if k=="Food" then counts.foodCollected=counts.foodCollected+1 elseif k=="Wood" then counts.woodCollected=counts.woodCollected+1 end
+   if k=="Food" then counts.foodCollected=counts.foodCollected+1 elseif k=="Wood" then if entry.furniture then counts.furnitureCollected=counts.furnitureCollected+1 else counts.woodCollected=counts.woodCollected+1 end end
   end
  end
  if delta>credited then counts.byCategory.Unknown=(counts.byCategory.Unknown or 0)+delta-credited end
@@ -932,7 +949,7 @@ local function movable(o,items,deep)
  if deep and o:IsA("Model") then
   for _,v in ipairs(o:GetDescendants()) do if v:IsA("BasePart") and v.Anchored then return nil,"anchored_child" end end
  end
- local known=portableNames[n] or scrapNames[n] or o:IsA("Tool")
+ local known=portableNames[n] or scrapNames[n] or woodFurniture(o) or o:IsA("Tool")
  -- Unknown models remain excluded, even if they advertise generic pickup flags.
  if not known and not dragEvidence and (o:IsA("Model") or not explicit) then return nil,"no_portable_evidence" end
  local k=itemKind(o);local selected=state.cfg.bringFilters
@@ -1592,7 +1609,7 @@ local function export()
  for _,k in pairs(state.cache) do categories[k]=(categories[k] or 0)+1 end
  for k,m in pairs(state.metrics) do modules[k]={calls=m.calls,ok=m.ok,errors=m.errors,skipped=m.skipped,mean_ms=m.calls>0 and math.floor(m.total_ms/m.calls+.5) or 0,max_ms=m.max_ms} end
  local roots={};for _,obj in ipairs(workspace:GetChildren()) do if not (obj:IsA("Model") and Players:GetPlayerFromCharacter(obj)) and #roots<40 then roots[#roots+1]={name=obj.Name,class=obj.ClassName} end end
- return HttpService:JSONEncode({version=VERSION,schema=24,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
+ return HttpService:JSONEncode({version=VERSION,schema=25,survival=state.survival,performance=state.perf,recovery=state.recovery,chest_navigation=state.chestNav,collection=metalStats,unload_info=unloadInfo,bring=bring,esp=espInfo,remembered_items=collectedTotal,unload_status=unloadStatus,tree_info=treeInfo,loot=counts,loot_status=lootStatus,chop_status=chopStatus,place_id=game.PlaceId,universe_id=game.GameId,duration_s=math.floor(os.clock()-state.started),fps=state.fps,errors=state.errors,scan_count=state.scanCount,categories=categories,config=state.cfg,modules=modules,events=state.events,workspace_roots=roots,note="Calls count local execution, not server-confirmed rewards."})
 end
 state.export=export
 row(diag,"Копировать отчёт JSON",function()
@@ -1688,6 +1705,7 @@ loop("hud",1,function()
  farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." • Еда: "..counts.foodCollected
  state.fuelLabel.Text="Топливо собрано: "..(counts.byCategory.Fuel or 0)
  woodLabel.Text="Брёвна: "..counts.woodCollected.." • Деревья: "..counts.treesFelled
+ state.furnitureLabel.Text="Мебель собрано: "..counts.furnitureCollected
  treeStatus.Text="Рубка: "..(state.cfg.chop and chopStatus or "выключена")
  speedLabel.Text=string.format("Пакет: %d • %d мс • цель: %d",metalStats.lastConfirmed,metalStats.lastMs,metalStats.batchSize)
  unloadLabel.Text="Разгрузка: "..unloadStatus
