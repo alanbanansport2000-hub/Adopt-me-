@@ -1,4 +1,4 @@
--- ECLIPSE CRIMINAL V1.4
+-- ECLIPSE CRIMINAL V1.5
 -- Client-side overlay. No third-party loader, token or external requests.
 -- Server NPC immunity and free equipment are NOT implemented.
 local P=game:GetService("Players")
@@ -33,25 +33,41 @@ local head=make("Frame",panel,{Size=UDim2.new(1,0,0,38),BackgroundTransparency=1
 make("TextLabel",head,{Size=UDim2.new(1,-60,1,0),Position=UDim2.fromOffset(12,0),BackgroundTransparency=1,Text="ECLIPSE  /  CRIMINAL",TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.GothamBold,TextSize=13,TextColor3=accent})
 local mini=make("TextButton",head,{Size=UDim2.fromOffset(29,27),Position=UDim2.new(1,-35,0,5),Text="—",Font=Enum.Font.GothamBold,TextSize=18,TextColor3=accent,BackgroundColor3=C(32,40,55),AutoButtonColor=true})
 corner(mini)
-local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-12,1,-71),Position=UDim2.fromOffset(6,38),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
+local body=make("ScrollingFrame",panel,{Size=UDim2.new(1,-12,1,-103),Position=UDim2.fromOffset(6,70),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)})
 make("UIListLayout",body,{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder})
-local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.4",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
+local status=make("TextLabel",panel,{Size=UDim2.new(1,-14,0,30),Position=UDim2.new(0,7,1,-32),BackgroundTransparency=1,TextWrapped=true,Text="Готово • V1.5",TextColor3=C(170,184,205),Font=Enum.Font.Gotham,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left})
 local seq=0
+local page="player"
+local groups={player={},esp={},settings={}}
+local tabButtons={}
+local currentGroup="player"
+local function register(o) table.insert(groups[currentGroup],o); o.Visible=currentGroup==page end
+local function showPage(p)
+ page=p
+ for k,items in pairs(groups) do for _,o in ipairs(items) do o.Visible=k==p end end
+ for k,b in pairs(tabButtons) do b.BackgroundColor3=k==p and C(53,73,104) or C(32,40,55) end
+ body.CanvasPosition=Vector2.zero
+end
+local tabs=make("Frame",panel,{Size=UDim2.new(1,-12,0,29),Position=UDim2.fromOffset(6,38),BackgroundTransparency=1})
+for i,t in ipairs({{"player","Игрок"},{"esp","ESP"},{"settings","Опции"}}) do
+ local b=make("TextButton",tabs,{Size=UDim2.new(1/3,-3,1,0),Position=UDim2.new((i-1)/3,0,0,0),Text=t[2],Font=Enum.Font.GothamBold,TextSize=12,TextColor3=C(224,231,245),BackgroundColor3=C(32,40,55)})
+ corner(b,6); tabButtons[t[1]]=b; bind(b.Activated,function() showPage(t[1]) end)
+end
 local function button(text,fn)
  seq=seq+1
  local b=make("TextButton",body,{Size=UDim2.new(1,-4,0,29),BackgroundColor3=C(32,40,55),TextColor3=C(224,231,245),Font=Enum.Font.GothamMedium,TextSize=12,Text=text,LayoutOrder=seq})
- corner(b)
+ corner(b); register(b)
  bind(b.Activated,function() local ok,e=pcall(fn,b); if not ok then status.Text="Ошибка: "..tostring(e):sub(1,90) end end)
  return b
 end
 local function section(t)
  seq=seq+1
- make("TextLabel",body,{Size=UDim2.new(1,-4,0,18),BackgroundTransparency=1,Text=t,TextColor3=accent,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=seq})
+ register(make("TextLabel",body,{Size=UDim2.new(1,-4,0,18),BackgroundTransparency=1,Text=t,TextColor3=accent,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=seq}))
 end
 local collapsed=false
 bind(mini.Activated,function()
  collapsed=not collapsed
- body.Visible=not collapsed; status.Visible=not collapsed
+ body.Visible=not collapsed; status.Visible=not collapsed; tabs.Visible=not collapsed
  panel.Size=UDim2.fromOffset(236,collapsed and 38 or 272)
  mini.Text=collapsed and "+" or "—"
 end)
@@ -61,7 +77,7 @@ bind(head.InputBegan,function(i)
 end)
 bind(UIS.InputChanged,function(i)
  if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then
- local d=i.Position-origin; panel.Position=UDim2.new(start.X.Scale,start.X.Offset+d.X,start.Y.Scale,start.Y.Offset+d.Y)
+ local d=i.Position-origin; local size=gui.AbsoluteSize; local abs=Vector2.new(start.X.Scale*size.X+start.X.Offset,start.Y.Scale*size.Y+start.Y.Offset)+Vector2.new(d.X,d.Y); panel.Position=UDim2.fromOffset(math.clamp(abs.X,0,math.max(0,size.X-panel.AbsoluteSize.X)),math.clamp(abs.Y,0,math.max(0,size.Y-38)))
  end
 end)
 bind(UIS.InputEnded,function(i) if i==drag then drag=nil end end)
@@ -104,7 +120,6 @@ end
 local function loot(o)
  if not (o:IsA("Model") or o:IsA("BasePart")) or isCharacter(o) then return false end
  if known[o.Name:lower()] or o:GetAttribute("IsLoot")==true or o:GetAttribute("Loot")==true then return true end
- local v=value(o)
  local parent=o.Parent
  local inLoot=false
  for _=1,5 do
@@ -113,7 +128,7 @@ local function loot(o)
   if n=="loot" or n=="lootitems" or n=="stealableitems" or n=="valuables" then inLoot=true; break end
   parent=parent.Parent
  end
- if inLoot and (v~=nil or o:IsA("Model")) then return true end
+ if inLoot and (o:IsA("Model") or value(o)~=nil) then return true end
  local pr=o:FindFirstChildOfClass("ProximityPrompt")
  if pr then
   local a=pr.ActionText:lower()
@@ -159,6 +174,22 @@ local function render(row,i)
 end
 local candidates={}
 local dirty=true
+local forceScan=true
+local pending={}
+local function queue(o)
+ if o and (o:IsA("Model") or o:IsA("BasePart")) then pending[o]=true end
+end
+local function refreshPending()
+ local n=0
+ for o in pairs(pending) do
+  pending[o]=nil
+  if o:IsDescendantOf(W) then
+   local k=cfg.npc and npcKind(o)
+   if k or (cfg.loot and loot(o)) then candidates[o]=k or false else candidates[o]=nil end
+  else candidates[o]=nil end
+  n=n+1; if n>=350 then break end
+ end
+end
 local function rebuild()
  local nextSet={}
  local all=W:GetDescendants()
@@ -181,8 +212,12 @@ local function rebuild()
  candidates=nextSet
 end
 bind(W.DescendantAdded,function(o)
- if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("ProximityPrompt") or o:IsA("ValueBase")) and (cfg.loot or cfg.npc) then dirty=true end
+ if cfg.loot or cfg.npc then
+  if o:IsA("Model") or o:IsA("BasePart") then queue(o)
+  elseif o:IsA("ProximityPrompt") or o:IsA("ValueBase") or o:IsA("Humanoid") then queue(o.Parent); if o.Parent then queue(o.Parent.Parent) end end
+ end
 end)
+bind(W.DescendantRemoving,function(o) pending[o]=nil; candidates[o]=nil; if marks[o] then unmark(o) end end)
 local lastCount=0
 local function update()
  if not cfg.loot and not cfg.npc then clear(); lastCount=0; return end
@@ -192,10 +227,12 @@ local function update()
  for o,k in pairs(candidates) do
   if not o:IsDescendantOf(W) then candidates[o]=nil
   elseif (k and cfg.npc) or (not k and cfg.loot and not isCharacter(o)) then
-   local p=part(o)
+   local nested=false
+   if not k then local x=o.Parent; while x and x~=W do if candidates[x]~=nil then nested=true; break end; x=x.Parent end end
+   local p=not nested and part(o)
    if p then
     local d=(root.Position-p.Position).Magnitude
-    local v=not k and value(o) or nil
+    local v=d<=cfg.range and not k and value(o) or nil
     if d<=cfg.range and (k or cfg.min==0 or (v and v>=cfg.min)) then table.insert(rows,{o=o,p=p,k=k,v=v,d=d}) end
    end
   end
@@ -212,49 +249,48 @@ local function toggle(key,title)
   cfg[key]=not cfg[key]
   self.Text=title.."  •  "..(cfg[key] and "ВКЛ" or "ВЫКЛ")
   self.TextColor3=cfg[key] and accent or C(224,231,245)
-  dirty=true
-  if not cfg.loot and not cfg.npc then clear(); lastCount=0 end
+  if key=="loot" or key=="npc" then forceScan=true end
+  if not cfg.loot and not cfg.npc then clear(); lastCount=0; candidates={}; pending={} end
  end)
  b.Text=title.."  •  "..(cfg[key] and "ВКЛ" or "ВЫКЛ")
  b.TextColor3=cfg[key] and accent or C(224,231,245)
 end
-section("ПЕРСОНАЖ • ТЕСТ")
+section("ПЕРСОНАЖ")
 local staminaOn,hpOn=false,false
 local staminaBtn,hpBtn
 local tracked={}
-local maxNames={stamina={"MaxStamina","StaminaMax","MaximumStamina"},currentstamina={"MaxStamina","StaminaMax","MaximumStamina"},sprintstamina={"MaxSprintStamina","MaxStamina"},endurance={"MaxEndurance","EnduranceMax"},energy={"MaxEnergy","EnergyMax"}}
-local function normalize(n) return n:lower():gsub("[^%w]","") end
+local observed=setmetatable({},{__mode="k"})
+local maxNames={stamina={"MaxStamina","StaminaMax","MaximumStamina"},currentstamina={"MaxStamina","StaminaMax","MaximumStamina"},sprintstamina={"MaxSprintStamina","MaxStamina"},sprintenergy={"MaxSprintEnergy","MaxStamina"},endurance={"MaxEndurance","EnduranceMax"},currentendurance={"MaxEndurance","EnduranceMax"}}
+local function norm(n) return n:lower():gsub("[^%w]","") end
+local function finite(v) return type(v)=="number" and v==v and v>=0 and v<1e7 end
 local function findMax(o,keys)
  if not o then return nil end
  for _,k in ipairs(keys) do
   local a=o:GetAttribute(k)
-  if type(a)=="number" and a>0 and a<1e7 then return a end
+  if finite(a) and a>0 then return a end
   local v=o:FindFirstChild(k)
-  if v and (v:IsA("NumberValue") or v:IsA("IntValue")) and v.Value>0 and v.Value<1e7 then return v.Value end
+  if v and (v:IsA("NumberValue") or v:IsA("IntValue")) and finite(v.Value) and v.Value>0 then return v.Value end
  end
 end
 local function discoverStamina()
- local ch=me.Character
  local roots={me}
- if ch then table.insert(roots,ch) end
- local ps=me:FindFirstChild("PlayerScripts"); if ps then table.insert(roots,ps) end
- local found={}
- local seen={}
+ if me.Character then table.insert(roots,me.Character) end
+ local found,seen={},{}
+ local function add(o,k,v,keys)
+  if not finite(v) then return end
+  local saved=observed[o] or {}; observed[o]=saved
+  local name=k or "__value"
+  saved[name]=math.max(saved[name] or 0,v)
+  local mx=findMax(o,keys) or findMax(o.Parent,keys) or findMax(me,keys) or findMax(me.Character,keys)
+  -- No guessed maximum: use only an explicit maximum or the highest observed value.
+  local target=mx or saved[name]
+  if target>0 then table.insert(found,{o=o,k=k,max=target,explicit=mx~=nil}) end
+ end
  local function inspect(o)
-  if seen[o] then return end
-  seen[o]=true
-  for k,v in pairs(o:GetAttributes()) do
-   local keys=maxNames[normalize(k)]
-   if keys and type(v)=="number" then
-    local mx=findMax(o,keys) or findMax(o.Parent,keys)
-    if mx then table.insert(found,{o=o,k=k,max=mx}) end
-   end
-  end
-  local keys=maxNames[normalize(o.Name)]
-  if keys and (o:IsA("NumberValue") or o:IsA("IntValue")) then
-   local mx=findMax(o.Parent,keys)
-   if mx then table.insert(found,{o=o,max=mx}) end
-  end
+  if seen[o] then return end; seen[o]=true
+  for k,v in pairs(o:GetAttributes()) do local keys=maxNames[norm(k)]; if keys then add(o,k,v,keys) end end
+  local keys=maxNames[norm(o.Name)]
+  if keys and (o:IsA("NumberValue") or o:IsA("IntValue")) then add(o,nil,o.Value,keys) end
  end
  for _,root in ipairs(roots) do
   inspect(root)
@@ -269,68 +305,75 @@ local function releaseHP()
  if hpHum and hpHum.Parent and hpOriginal then
   pcall(function()
    if hpHum.MaxHealth==hpTarget then
-    local ratio=math.clamp(hpHum.Health/math.max(1,hpTarget),0,1)
+    local current=hpHum.Health
     hpHum.MaxHealth=hpOriginal
-    if hpHum.Health>0 then hpHum.Health=hpOriginal*ratio end
+    if current>0 then hpHum.Health=math.min(current,hpOriginal) end
    end
   end)
  end
  hpHum,hpOriginal,hpTarget=nil,nil,nil
 end
+local nextScan=0
 staminaBtn=button("Бег без усталости • ВЫКЛ",function(b)
- staminaOn=not staminaOn
+ staminaOn=not staminaOn; nextScan=0
  if staminaOn then
   discoverStamina()
-  b.Text=#tracked>0 and "Выносливость • тест ВКЛ" or "Выносливость • поиск..."
-  status.Text=#tracked>0 and ("Найдено полей: "..#tracked.." (клиент)") or "Поля не найдены; сервер не проверен"
+  status.Text=#tracked>0 and "Найдены локальные поля выносливости" or "Поля не найдены: включи бег и проверь"
  else tracked={}; b.Text="Бег без усталости • ВЫКЛ" end
  b.TextColor3=staminaOn and accent or C(224,231,245)
 end)
-hpBtn=button("Здоровье ×2 • ВЫКЛ",function(b)
+hpBtn=button("HP ∞ • ВЫКЛ",function(b)
  hpOn=not hpOn
  if not hpOn then releaseHP() end
- b.Text=hpOn and "Здоровье ×2 • тест ВКЛ" or "Здоровье ×2 • ВЫКЛ"
+ b.Text=hpOn and "HP ∞ • локальный тест" or "HP ∞ • ВЫКЛ"
  b.TextColor3=hpOn and accent or C(224,231,245)
- if hpOn then status.Text="Изменение HP на клиенте; сервер не проверен" end
+ if hpOn then status.Text="HP ∞ на клиенте; сервер может отклонить" end
 end)
-bind(me.CharacterRemoving,function()
- releaseHP()
- tracked={}
-end)
+bind(me.CharacterRemoving,function() releaseHP(); tracked={}; nextScan=0 end)
+bind(me.CharacterAdded,function() nextScan=0 end)
 task.spawn(function()
- local nextScan=0
+ local nextStatus=0
  while alive do
   if staminaOn then
-   if os.clock()>=nextScan then
-    nextScan=os.clock()+3
-    pcall(discoverStamina)
-    staminaBtn.Text=#tracked>0 and ("Выносливость • "..#tracked.." полей") or "Выносливость • нет полей"
-   end
+   if os.clock()>=nextScan then nextScan=os.clock()+4; pcall(discoverStamina) end
+   local valid=0
    for _,x in ipairs(tracked) do
-    if x.o.Parent then pcall(function()
-     if x.k then
-      local v=x.o:GetAttribute(x.k)
-      if type(v)=="number" and v<x.max then x.o:SetAttribute(x.k,x.max) end
-     elseif x.o.Value<x.max then x.o.Value=x.max end
-    end) end
+    if x.o.Parent then
+     local ok=pcall(function()
+      if x.k then
+       local v=x.o:GetAttribute(x.k)
+       if type(v)=="number" and v<x.max then x.o:SetAttribute(x.k,x.max) end
+      elseif x.o.Value<x.max then x.o.Value=x.max end
+     end)
+     if ok then valid=valid+1 end
+    end
    end
+   if os.clock()>=nextStatus then staminaBtn.Text=valid>0 and ("Бег • "..valid.." лок. полей") or "Бег • поля не найдены"; nextStatus=os.clock()+1 end
   end
   if hpOn then
    local ch=me.Character
    local hum=ch and ch:FindFirstChildOfClass("Humanoid")
-   if hum and hum.Health>0 and hum~=hpHum then
-    releaseHP()
-    hpHum=hum; hpOriginal=hum.MaxHealth; hpTarget=hpOriginal*2
-    local ratio=hum.Health/math.max(1,hpOriginal)
-    local ok=pcall(function() hum.MaxHealth=hpTarget; hum.Health=math.min(hpTarget,hpTarget*ratio) end)
-    hpBtn.Text=ok and ("HP ×2 • "..math.floor(hum.MaxHealth).." (лок.)") or "HP ×2 • ошибка"
-   elseif hum and hum==hpHum and hum.MaxHealth~=hpTarget then
-    hpBtn.Text="HP ×2 • сброшено игрой"
+   if hum and hum.Health>0 then
+    if hum~=hpHum then
+     releaseHP()
+     hpHum=hum; hpOriginal=hum.MaxHealth
+     -- Infinity may be clamped by the engine. A large finite fallback avoids NaN arithmetic.
+     local ok=pcall(function() hum.MaxHealth=math.huge end)
+     if not ok or hum.MaxHealth<1e8 then pcall(function() hum.MaxHealth=1e9 end) end
+     hpTarget=hum.MaxHealth
+    end
+    if hum.MaxHealth~=hpTarget then
+     hpBtn.Text="HP ∞ • сброс игрой"
+    elseif hpTarget and hpTarget>=1e8 then
+     pcall(function() if hum.Health<hpTarget then hum.Health=hpTarget end end)
+     hpBtn.Text="HP ∞ • локально"
+    else hpBtn.Text="HP ∞ • отклонено" end
    end
   end
-  task.wait(.2)
+  task.wait((staminaOn or hpOn) and .1 or .5)
  end
 end)
+currentGroup="esp"
 section("ДОБЫЧА И NPC")
 toggle("loot","ESP предметов")
 toggle("npc","ESP охраны и NPC")
@@ -342,6 +385,7 @@ button("Радиус: 500 studs",function(b) ri=ri%#ranges+1; cfg.range=ranges[r
 local mins={0,500,1000,1800}; local mi=1
 button("Цена: все",function(b) mi=mi%#mins+1; cfg.min=mins[mi]; b.Text=cfg.min==0 and "Цена: все" or ("Цена: от $"..cfg.min) end)
 toggle("optimized","Режим оптимизации")
+currentGroup="settings"
 section("ДИАГНОСТИКА")
 local function report(kind)
  local lines={"ECLIPSE CRIMINAL V1", "PlaceId: "..game.PlaceId, "UniverseId: "..game.GameId, "Раздел: "..kind}
@@ -372,7 +416,7 @@ local function report(kind)
  if type(setclipboard)=="function" then local ok=pcall(setclipboard,txt); status.Text=ok and "Диагностика скопирована. Пришли её в чат." or "Диагностика в консоли." else status.Text="Диагностика в консоли Delta." end
 end
 button("Снаряжение • диагностика",function() report("снаряжение") end)
-button("Обновить ESP",function() dirty=true; status.Text="Запрошено обновление" end)
+button("Обновить ESP",function() forceScan=true; status.Text="Запрошено обновление" end)
 local function stop()
  if not alive then return end
  releaseHP()
@@ -386,12 +430,12 @@ task.spawn(function()
  local last=0
  while alive do
   if cfg.loot or cfg.npc then
-   if dirty or os.clock()-last>10 then
-    dirty=false; last=os.clock()
+   if forceScan or os.clock()-last>(cfg.optimized and 30 or 15) then
+    forceScan=false; dirty=false; last=os.clock()
     local ok,e=pcall(rebuild); if not ok then warn("Eclipse scan: "..tostring(e)) end
    end
    if alive then
-    local ok,e=pcall(update)
+    local ok,e=pcall(function() refreshPending(); update() end)
     if not ok then warn("Eclipse ESP: "..tostring(e)) end
    end
   end
@@ -400,5 +444,7 @@ task.spawn(function()
 end)
 section("СТАТУС")
 local countLabel=make("TextLabel",body,{Size=UDim2.new(1,-4,0,22),BackgroundTransparency=1,TextColor3=C(170,184,205),TextSize=12,Text="Метки: 0",Font=Enum.Font.Gotham,LayoutOrder=seq+1})
+register(countLabel)
+showPage("player")
 task.spawn(function() while alive do countLabel.Text="Метки: "..lastCount; task.wait(1) end end)
-print("ECLIPSE CRIMINAL V1.4 loaded")
+print("ECLIPSE CRIMINAL V1.5 loaded")
