@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.26.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.27.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.26.0-ALPHA"
+local VERSION = "0.27.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -625,7 +625,7 @@ local function getHandler()
  end)
  return nil
 end
-local treeInfo={found=0,inRange=0,axe="none",equipped=false,handler="not checked",lastResult="",method="",logs=0}
+local treeInfo={found=0,inRange=0,bigFound=0,bigInRange=0,lastTree="",axe="none",equipped=false,handler="not checked",lastResult="",method="",logs=0}
 state.treeInfo=treeInfo
 local nextScan=0
 local trees={}
@@ -635,7 +635,7 @@ local function scanTrees()
  local found={}
  local function consider(o)
   if o:IsA("Model") then
-   local trunk=o:FindFirstChild("Trunk")
+   local trunk=o:FindFirstChild("Trunk") or o:FindFirstChild("Trunk",true)
    local n=o.Name:lower()
    if trunk and trunk:IsA("BasePart") and (contains(n,"tree") or o:GetAttribute("Resource")~=nil) then found[o]=true;state.cache[o]="tree" end
   end
@@ -647,7 +647,7 @@ local function scanTrees()
  end end
  for o,k in pairs(state.cache) do if k=="tree" and o.Parent then consider(o) end end
  trees=found
- local n=0;for _ in pairs(trees) do n=n+1 end;treeInfo.found=n
+ local n,b=0,0;for o in pairs(trees) do n=n+1;local name=o.Name:lower();if contains(name,"big") or contains(name,"large") or contains(name,"giant") then b=b+1 end end;treeInfo.found=n;treeInfo.bigFound=b
 end
 local failures=setmetatable({},{__mode="k"})
 local function health(o)
@@ -676,22 +676,22 @@ local function chop()
  if not dmg or not dmg:IsA("RemoteFunction") then chopStatus="ToolDamageObject отсутствует";return false end
  local h=getHandler();treeInfo.handler=handlerTried or (handlerPending and "loading" or "not ready")
  scanTrees()
- local best,dist=nil,math.huge;treeInfo.inRange=0
+ local best,dist=nil,math.huge;treeInfo.inRange=0;treeInfo.bigInRange=0
  for o in pairs(trees) do
   if o.Parent then
-   local p=o:FindFirstChild("Trunk")
+   local p=o:FindFirstChild("Trunk") or o:FindFirstChild("Trunk",true)
    if p and p:IsA("BasePart") then
     local d=(p.Position-r.Position).Magnitude
-    local big=contains(o.Name:lower(),"big")
-    if d<=state.cfg.treeRadius and (not big or contains(n,"strong") or contains(n,"chainsaw") or contains(n,"admin")) then
-     treeInfo.inRange=treeInfo.inRange+1
+    local big=contains(o.Name:lower(),"big") or contains(o.Name:lower(),"large") or contains(o.Name:lower(),"giant")
+    if d<=state.cfg.treeRadius then
+     treeInfo.inRange=treeInfo.inRange+1;if big then treeInfo.bigInRange=treeInfo.bigInRange+1 end
      if d<dist and os.clock()>=(treeCooldown[o] or 0) and (health(o) or 1)>0 then best,dist=o,d end
     end
    end
   end
  end
  if not best then chopStatus="нет доступных деревьев ("..treeInfo.found..")";return false end
- local before=health(best);local name=best.Name
+ local before=health(best);local name=best.Name;treeInfo.lastTree=name
  local mode=h and (failures[best] or 0)<2 and "dynamic" or "compat"
  local id
  if mode=="dynamic" then local ok,v=pcall(h.GetHitRegId);if ok and v~=nil then id=v else mode="compat" end end
