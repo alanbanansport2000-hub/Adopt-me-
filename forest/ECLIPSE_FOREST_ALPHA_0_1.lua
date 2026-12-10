@@ -544,6 +544,7 @@ local function pickup()
  local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
  if type(before)~="number" or type(cap)~="number" or cap<=before then return false end
  if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>1.5 or (queueIndex>#metalQueue and os.clock()-queueAt>.65) then rebuildMetalQueue(items,r) end
+ if not state.alive or bring.active or not farmActive() or state.survival.busy or state.navBusy or pending.consume or unloading or pending.unload then queueAt=0;return false end
  local batch={};local maxBatch=math.min(metalStats.batchSize,cap-before)
  while #batch<maxBatch and queueIndex<=#metalQueue do
   local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
@@ -1006,7 +1007,7 @@ bringAction=function(destination)
  if destination=="camp" and (not state.findCamp or not state.findCamp()) then notify("Костёр не найден",C.red);return end
  state.cfg.pickup=false;state.cfg.chop=false;state.cfg.foodFarm=false;state.cfg.scrapFarm=false;state.cfg.fuelFarm=false;manualUnload=false;unloadBag=nil
  for _,paint in pairs(togglePainters) do paint() end
- bring.active=true;bring.cancel=false;bring.stream=nil;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
+ bring.active=true;bring.startedAt=os.clock();bring.elapsed=0;bring.rate=0;bring.cancel=false;bring.stream=nil;bring.attempted=0;bring.observed=0;bring.unconfirmed=0;bring.skipped=0;bring.errors=0;bring.total=0;bring.reasons={};state.bringSkipSeen={};bring.rejected={};bring.rejectedCount=0;bring.passes=0;bring.discovered=0;bring.newItems=0;bring.alreadyNear=0;local selected={};for k,v in pairs(state.cfg.bringFilters) do if v then selected[#selected+1]=k end end;table.sort(selected);bring.filter=table.concat(selected,"+");bring.radius=state.cfg.bringRadius==0 and "all_loaded" or state.cfg.bringRadius;bring.status="подготовка"
  bringButton.Text="ОСТАНОВИТЬ ПРИТЯГИВАНИЕ"
  task.spawn(function()
   local completed,completion=guard("bring",function()
@@ -1150,7 +1151,8 @@ bringAction=function(destination)
     if not state.alive or bring.cancel then break end
     local o=entry.object
     attemptedThisRun[o]=true
-    local p,reason=movable(o,items,false) -- deep inspection already ran for this queue
+    local p,reason=movable(o,items,false) -- recheck current ownership and anchoring
+    if p and o:IsA("Model") then for _,child in ipairs(o:GetDescendants()) do if child:IsA("BasePart") and child.Anchored then p=nil;reason="anchored_child";break end end end
     if radius>0 and p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
     if p then
      local horizontal=center+entry.offset
@@ -1186,7 +1188,7 @@ bringAction=function(destination)
    return true
   end)
   if not completed then bring.status="ошибка" elseif bring.cancel then bring.status="остановлено" elseif completion==false then bring.status="прервано" end
-  bring.active=false;state.bringSkipSeen=nil
+  bring.elapsed=os.clock()-(bring.startedAt or os.clock());bring.rate=bring.observed/math.max(.01,bring.elapsed);bring.active=false;state.bringSkipSeen=nil
   if state.alive then bringButton.Text="ПРИТЯНУТЬ ВОКРУГ СЕБЯ";notify("Перемещение: "..bring.observed.." / "..bring.attempted,completed and C.green or C.red) end
  end)
 end
@@ -1802,7 +1804,7 @@ loop("hud",1,function()
  footer.TextColor3=state.errors>0 and C.red or C.muted
  espStatus.Text=string.format("ESP: %d/%d • 1200 studs",espInfo.labels,espInfo.candidates)
  bringLabel.Text=string.format("Статус: %s (%d/%d)",bring.status,bring.attempted,bring.total)
- bringProgress.Text=string.format("Новых: %d • Найдено: %d",bring.observed,bring.discovered or 0)
+ bringProgress.Text=string.format("Новых: %d • %.1f/с",bring.observed,bring.active and (bring.observed/math.max(.1,os.clock()-(bring.startedAt or os.clock()))) or (bring.rate or 0))
  farmStatus.Text="Мешок: "..(farmActive() and lootStatus or "фарм выключен")
  farmCount.Text="Металл: "..(counts.byCategory.Scrap or 0).." • Еда: "..counts.foodCollected
  state.fuelLabel.Text="Топливо собрано: "..(counts.byCategory.Fuel or 0)
