@@ -41,6 +41,7 @@ local function inItemFolder(o,items)
  end
  return false
 end
+state.itemFolders=setmetatable({},{__mode="k"})
 local function classify(obj)
  if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return nil end
  if obj:IsA("Model") and Players:GetPlayerFromCharacter(obj) then return nil end
@@ -276,7 +277,7 @@ row(bringPage,"ПРИТЯНУТЬ К КОСТРУ",function() if bringAction the
 state.cfg.foodRadius=1200;state.cfg.scrapRadius=1200;state.cfg.treeRadius=1200;state.cfg.lootOther=true
 local function register(obj)
  local items=workspace:FindFirstChild("Items")
- if obj:IsA("Folder") then return end
+ if obj:IsA("Folder") then if itemContainer(obj) then state.itemFolders[obj]=true end;return end
  local candidate=obj;local p=obj.Parent
  while p and p~=workspace and not p:IsA("Folder") do
   if p:IsA("Model") or p:IsA("Tool") then candidate=p end;p=p.Parent
@@ -298,7 +299,7 @@ local function rescan()
   for i,obj in ipairs(objects) do
    if not state.alive then return false end
    if obj:IsDescendantOf(workspace) then register(obj) end
-   if i%400==0 then task.wait() end
+   if i%160==0 then task.wait() end
   end
   state.scanCount=state.scanCount+1;event("scan","objects="..#objects);return true
  end,function(e) return tostring(e) end)
@@ -340,7 +341,7 @@ local function mark(o,cat,p,d,wantHighlight)
  if wantHighlight and not v.hl then
   v.hl=new("Highlight",gui,{Adornee=o,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillColor=color,OutlineColor=color,FillTransparency=.82,OutlineTransparency=.1})
  elseif not wantHighlight and v.hl then v.hl:Destroy();v.hl=nil end
- if v.hl then v.hl.FillColor=color;v.hl.OutlineColor=color end
+ if v.hl and v.hl.FillColor~=color then v.hl.FillColor=color;v.hl.OutlineColor=color end
  local text=o.Name..(tier and (" · "..tier) or "").."  ["..math.floor(d).."]"
  if v.text.Text~=text then v.text.Text=text end
  if v.text.TextColor3~=color then v.text.TextColor3=color end;v.cat=cat
@@ -363,7 +364,7 @@ local function draw()
   end
  end
  table.sort(candidates,function(a,b) if a.priority~=b.priority then return a.priority<b.priority end;return a.d<b.d end)
- local limit=(state.cfg.lowLag or state.cfg.optimize) and (state.fps>0 and state.fps<30 and 48 or 96) or #candidates
+ local limit=(state.cfg.lowLag or state.cfg.optimize) and (state.fps>0 and state.fps<30 and 32 or 72) or math.min(180,#candidates)
  local visible=math.min(limit,#candidates);local hLimit=(state.cfg.lowLag or state.cfg.optimize) and 0 or 24
  for i=1,visible do keep[candidates[i].o]=true end
  -- Remove obsolete labels before allocating new ones.
@@ -489,7 +490,8 @@ local function rebuildMetalQueue(items,r)
   local folder=folders[folderIndex];folderIndex=folderIndex+1
   for _,o in ipairs(folder:GetChildren()) do if o:IsA("Folder") then folders[#folders+1]=o else objects[#objects+1]=o end end
  end
- for _,o in ipairs(objects) do
+ for i,o in ipairs(objects) do
+  if i%100==0 then task.wait();if not state.alive or bring.active then return end end
   local k=itemKind(o)
   if state.cfg.foodFarm and k=="Other" and extraFood(o) then k="Food" end
   if (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) and eligibleKind(o,k) and not seenItem(o) and os.clock()>=(cooldown[o] or 0) and (not state.isVegetation or not state.isVegetation(o,true,true)) then
@@ -517,7 +519,7 @@ local function pickup()
  if not store or not store:IsA("RemoteFunction") then lootStatus="API мешка не найден";return false end
  local before,cap=bag:GetAttribute("NumberItems"),bag:GetAttribute("Capacity")
  if type(before)~="number" or type(cap)~="number" or cap<=before then return false end
- if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>.6 or (queueIndex>#metalQueue and os.clock()-queueAt>.12) then rebuildMetalQueue(items,r) end
+ if queueFolder~=items or queueMode~=modeSignature() or not queueOrigin or (r.Position-queueOrigin).Magnitude>25 or os.clock()-queueAt>1.5 or (queueIndex>#metalQueue and os.clock()-queueAt>.65) then rebuildMetalQueue(items,r) end
  local batch={};local maxBatch=math.min(metalStats.batchSize,cap-before)
  while #batch<maxBatch and queueIndex<=#metalQueue do
   local target=metalQueue[queueIndex];local o=target.o;queueIndex=queueIndex+1
@@ -1033,11 +1035,10 @@ bringAction=function(destination)
    local objects={}
    local folders={items};local folderIndex=1
    local folderSeen={[items]=true}
-   -- Re-discover item containers each pass, including newly opened map regions.
-   for _,v in ipairs(workspace:GetDescendants()) do
-    if v:IsA("Folder") then
-     if itemContainer(v) and not folderSeen[v] then folderSeen[v]=true;folders[#folders+1]=v end
-    end
+   -- Reuse the live folder index rather than scanning the entire world on each pass.
+   for v in pairs(state.itemFolders) do
+    if v:IsDescendantOf(workspace) and not folderSeen[v] then folderSeen[v]=true;folders[#folders+1]=v
+    elseif not v.Parent then state.itemFolders[v]=nil end
    end
    while folderIndex<=#folders do
     if not state.alive or bring.cancel then return false end
@@ -1045,14 +1046,14 @@ bringAction=function(destination)
     for _,o in ipairs(folder:GetChildren()) do
      if o:IsA("Folder") then
       if not blockedName(o.Name) and not folderSeen[o] then folderSeen[o]=true;folders[#folders+1]=o end
-     elseif not scanSeen[o] or not attemptedThisRun[o] then objects[#objects+1]=o end
+     elseif not attemptedThisRun[o] and not rejectedOnce[o] then objects[#objects+1]=o end
     end
     if folderIndex%16==0 then RunService.Heartbeat:Wait() end
    end
    local unique={}
    for index,o in ipairs(objects) do
     if not state.alive or bring.cancel then return false end
-    if index%64==0 then RunService.Heartbeat:Wait() end
+    if index%96==0 then RunService.Heartbeat:Wait() end
     if unique[o] or attemptedThisRun[o] or rejectedOnce[o] then continue end
     unique[o]=true
     if not scanSeen[o] then scanSeen[o]=true;bring.discovered=bring.discovered+1 end
@@ -1074,7 +1075,7 @@ bringAction=function(destination)
    table.sort(queue,function(a,b) if a.kind~=b.kind then return a.kind<b.kind end;if a.width~=b.width then return a.width>b.width end;return a.distance<b.distance end)
    bring.total=bring.total+#queue;bring.newItems=bring.newItems+#queue
    event("bring_scan","pass="..totalPasses.." eligible="..#queue.." discovered="..bring.discovered.." already_near="..bring.alreadyNear)
-   if #queue==0 then quiet=quiet+1;task.wait(stream.done and .2 or .35) else
+   if #queue==0 then quiet=quiet+1;task.wait(stream.done and .10 or .40) else
    quiet=0
    -- Pre-plan each ring, then distribute its slots over the full 360 degrees.
    local rings={}
@@ -1116,7 +1117,7 @@ bringAction=function(destination)
     if not state.alive or bring.cancel then break end
     local o=entry.object
     attemptedThisRun[o]=true
-    local p,reason=movable(o,items,true)
+    local p,reason=movable(o,items,false) -- deep inspection already ran for this queue
     if radius>0 and p and (p.Position-center).Magnitude>radius then p=nil;reason="outside_radius" end
     if p then
      local horizontal=center+entry.offset
@@ -1138,7 +1139,7 @@ bringAction=function(destination)
     else skip(reason,o) end
     if i%64==0 then RunService.Heartbeat:Wait() end
    end
-   task.wait(.15)
+   if #verify>0 then task.wait(.10) end
    for _,v in ipairs(verify) do
     local q=inItemFolder(v.object,items) and part(v.object)
     if q and (Vector3.new(q.Position.X,0,q.Position.Z)-Vector3.new(v.target.X,0,v.target.Z)).Magnitude<4 then
@@ -1146,7 +1147,7 @@ bringAction=function(destination)
     else bring.unconfirmed=bring.unconfirmed+1 end
    end
    end
-   until (stream.done and quiet>=3) or os.clock()>=scanDeadline or totalPasses>=60 or not state.alive or bring.cancel
+   until (stream.done and quiet>=2 and not state.busy) or os.clock()>=scanDeadline or totalPasses>=60 or not state.alive or bring.cancel
    bring.status=bring.cancel and "остановлено" or "завершено"
    event("bring_end",string.format("observed=%d unconfirmed=%d errors=%d",bring.observed,bring.unconfirmed,bring.errors))
    return true
@@ -1711,8 +1712,8 @@ connect(UserInputService.InputChanged,function(i)
 end)
 connect(UserInputService.InputEnded,function(i) if i==drag or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil end end)
 local indexQueue=setmetatable({},{__mode="k"})
-connect(workspace.DescendantAdded,function(o) if state.alive and (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool")) then indexQueue[o]=true end end)
-connect(workspace.DescendantRemoving,function(o) if state.cache[o] then state.cache[o]=nil;unmark(o) end end)
+connect(workspace.DescendantAdded,function(o) if state.alive then if itemContainer(o) then state.itemFolders[o]=true elseif o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool") then indexQueue[o]=true end end end)
+connect(workspace.DescendantRemoving,function(o) indexQueue[o]=nil;state.itemFolders[o]=nil;if state.cache[o] then state.cache[o]=nil;unmark(o) end end)
 local frames,secs=0,0
 connect(RunService.Heartbeat,function(dt) frames=frames+1;secs=secs+dt;if secs>=1 then state.fps=math.floor(frames/secs+.5);frames,secs=0,0 end end)
 local function loop(name,period,fn)
@@ -1734,10 +1735,10 @@ local function gated(name,period,active,fn)
  end)
 end
 local function espActive() if state.cfg.rarityESP then return true end;for k in pairs(cats) do if state.cfg[k] then return true end end;return next(state.marks)~=nil end
-gated("esp",.65,espActive,draw)
+gated("esp",.85,espActive,draw)
 gated("survival",.4,function() return state.cfg.autoEat or state.cfg.autoHeal or state.cfg.autoFire or state.cfg.autoCook end,state.survivalTick)
 loop("optimization",.7,state.optimizeTick)
-gated("pickup",0,function() return not bring.active and farmActive() end,function()
+gated("pickup",.04,function() return not bring.active and farmActive() end,function()
  local ok,result=xpcall(pickup,function(e) return tostring(e) end)
  if not ok then
   if pending.loot then if pending.loot.remaining==0 then pending.loot=nil else pending.loot.timedOut=true end end
@@ -1745,10 +1746,10 @@ gated("pickup",0,function() return not bring.active and farmActive() end,functio
  end
  return result
 end)
-gated("chop",.025,function() return state.cfg.chop and not bring.active end,chop)
+gated("chop",.07,function() return state.cfg.chop and not bring.active end,chop)
 gated("unload",.05,function() return manualUnload and not bring.active end,unload)
 gated("index",.15,function() return next(indexQueue)~=nil end,function()
- local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=160 then break end end
+ local n=0;for o in pairs(indexQueue) do indexQueue[o]=nil;if o.Parent then register(o) end;n=n+1;if n>=80 then break end end
 end)
 loop("hud",1,function()
  local n,m=0,0;for _ in pairs(state.cache) do n=n+1 end;for _ in pairs(state.marks) do m=m+1 end
