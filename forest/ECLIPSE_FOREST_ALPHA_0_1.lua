@@ -1,7 +1,7 @@
--- ECLIPSE FOREST | 0.27.0-ALPHA | standalone, no key UI
+-- ECLIPSE FOREST | 0.28.0-ALPHA | standalone, no key UI
 -- Independent implementation. Game object names are hypotheses from public references.
 -- No external loaders, credential handling or automatic telemetry transmission.
-local VERSION = "0.27.0-ALPHA"
+local VERSION = "0.28.0-ALPHA"
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -42,13 +42,36 @@ local function inItemFolder(o,items)
  return false
 end
 state.itemFolders=setmetatable({},{__mode="k"})
+state.treeParts=setmetatable({},{__mode="k"})
+state.treeNamed=function(o)
+ local n=o.Name:lower()
+ if contains(n,"stump") or contains(n,"log") or contains(n,"sapling") or contains(n,"fallen") then return false end
+ return contains(n,"tree") or contains(n,"pine") or contains(n,"spruce") or contains(n,"oak") or contains(n,"birch") or contains(n,"redwood")
+end
+state.treePart=function(o)
+ if not o:IsA("Model") then return nil end
+ local named=state.treeNamed(o)
+ if not named and o:GetAttribute("Resource")==nil then return nil end
+ local cached=state.treeParts[o]
+ if cached and cached:IsDescendantOf(o) then return cached end
+ local p=o:FindFirstChild("Trunk",true) or o:FindFirstChild("TreeTrunk",true) or o:FindFirstChild("MainTrunk",true)
+ if p and not p:IsA("BasePart") then p=p:FindFirstChildWhichIsA("BasePart",true) end
+ if not p and named then
+  for _,v in ipairs(o:GetDescendants()) do
+   if v:IsA("BasePart") and contains(v.Name:lower(),"trunk") then p=v;break end
+  end
+ end
+ if not p and named and (o:GetAttribute("Health")~=nil or o:GetAttribute("HP")~=nil or o:GetAttribute("MaxHealth")~=nil or o:FindFirstChild("Health")) then p=o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true) end
+ if p then state.treeParts[o]=p end
+ return p
+end
 local function classify(obj)
  if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return nil end
  if obj:IsA("Model") and Players:GetPlayerFromCharacter(obj) then return nil end
  local n=string.lower(obj.Name)
  if contains(n,"lost child") or contains(n,"missing child") then return "child" end
  if contains(n,"chest") then return "chest" end
- if obj:IsA("Model") and contains(n,"tree") and obj:FindFirstChild("Trunk") then return "tree" end
+ if obj:IsA("Model") and state.treePart(obj) and not inItemFolder(obj,workspace:FindFirstChild("Items")) then return "tree" end
  for _,cat in ipairs({"rare","enemy","food","resource"}) do
   for _,v in ipairs(names[cat]) do if n==v then return cat end end
  end
@@ -282,7 +305,8 @@ local function register(obj)
  while p and p~=workspace and not p:IsA("Folder") do
   if p:IsA("Model") or p:IsA("Tool") then candidate=p end;p=p.Parent
  end
- if inItemFolder(candidate,items) then obj=candidate end
+ if inItemFolder(candidate,items) then obj=candidate
+ elseif candidate:IsA("Model") and state.treeNamed(candidate) and state.treePart(candidate) then obj=candidate end
  local cat=classify(obj)
  if not cat then return end
  if obj:IsA("BasePart") and obj.Parent and obj.Parent:IsA("Model") and classify(obj.Parent) then return end
@@ -596,20 +620,19 @@ local toolRank={["old axe"]=1,["good axe"]=2,["strong axe"]=3,["chainsaw"]=4,["a
 local function toolName(o) return tostring(o:GetAttribute("ToolName") or o.Name):lower() end
 local function findAxe()
  local inv=player:FindFirstChild("Inventory")
- local best,rank=nil,0
- if inv then for _,o in ipairs(inv:GetChildren()) do
-  local n=toolName(o);local score=toolRank[n] or (contains(n,"axe") and 1 or contains(n,"chainsaw") and 4 or 0)
-  if score>rank then best,rank=o,score end
- end end
+ local best,rank,current,currentRank=nil,0,nil,0
+ local function score(o)
+  local n=toolName(o):gsub("[_%-]"," "):gsub("%s+"," ")
+  return toolRank[n] or (contains(n,"chainsaw") and 4 or contains(n,"strong axe") and 3 or contains(n,"good axe") and 2 or contains(n,"axe") and 1 or 0)
+ end
+ if inv then for _,o in ipairs(inv:GetChildren()) do local v=score(o);if v>rank then best,rank=o,v end end end
  local char=player.Character
  if char then for _,m in ipairs(char:GetChildren()) do
-  local n=toolName(m)
-  if contains(n,"axe") or contains(n,"chainsaw") then
-   local original=m:FindFirstChild("OriginalItem")
-   if original and original:IsA("ObjectValue") and original.Value then return original.Value,n,true end
-   if m:IsA("Tool") then return m,n,true end
-  end
+  local original=m:FindFirstChild("OriginalItem")
+  local candidate=(original and original:IsA("ObjectValue") and original.Value) or (m:IsA("Tool") and m)
+  if candidate then local v=math.max(score(candidate),score(m));if v>currentRank then current,currentRank=candidate,v end end
  end end
+ if current and currentRank>=rank then return current,toolName(current),true end
  if best then return best,toolName(best),false end
 end
 local function getHandler()
@@ -631,32 +654,41 @@ local treeInfo={found=0,inRange=0,bigFound=0,bigInRange=0,lastTree="",axe="none"
 state.treeInfo=treeInfo
 local nextScan=0
 local trees={}
+state.isBigTree=function(o,p)
+ local n=o.Name:lower()
+ return contains(n,"big") or contains(n,"large") or contains(n,"giant") or contains(n,"huge") or contains(n,"massive") or (p and math.max(p.Size.X,p.Size.Z)>=6) or false
+end
 local function scanTrees()
  if os.clock()<nextScan then return end
- nextScan=os.clock()+2
+ nextScan=os.clock()+1.25
  local found={}
- local function consider(o)
-  if o:IsA("Model") then
-   local trunk=o:FindFirstChild("Trunk") or o:FindFirstChild("Trunk",true)
-   local n=o.Name:lower()
-   if trunk and trunk:IsA("BasePart") and (contains(n,"tree") or o:GetAttribute("Resource")~=nil) then found[o]=true;state.cache[o]="tree" end
+ for o,k in pairs(state.cache) do
+  if k=="tree" and o:IsDescendantOf(workspace) then
+   local p=state.treePart(o)
+   if p then
+    local parent=o.Parent;local nested=false
+    while parent and parent~=workspace do
+     if state.cache[parent]=="tree" and state.treePart(parent)==p then nested=true;break end
+     parent=parent.Parent
+    end
+    if not nested then found[o]=p end
+   end
   end
  end
- local map=workspace:FindFirstChild("Map")
- if map then for _,key in ipairs({"Foliage","Landmarks"}) do
-  local f=map:FindFirstChild(key)
-  if f then for _,o in ipairs(f:GetDescendants()) do if o:IsA("Model") then consider(o) end end end
- end end
- for o,k in pairs(state.cache) do if k=="tree" and o.Parent then consider(o) end end
  trees=found
- local n,b=0,0;for o in pairs(trees) do n=n+1;local name=o.Name:lower();if contains(name,"big") or contains(name,"large") or contains(name,"giant") then b=b+1 end end;treeInfo.found=n;treeInfo.bigFound=b
+ local n,b=0,0
+ for o,p in pairs(trees) do n=n+1;if state.isBigTree(o,p) then b=b+1 end end
+ treeInfo.found=n;treeInfo.bigFound=b
 end
 local failures=setmetatable({},{__mode="k"})
 local function health(o)
- local hp=o:GetAttribute("Health") or o:GetAttribute("HP")
- if type(hp)=="number" then return hp end
- local v=o:FindFirstChild("Health")
- if v and (v:IsA("NumberValue") or v:IsA("IntValue")) then return v.Value end
+ local p=state.treePart(o)
+ for _,v in ipairs({"Health","HP","CurrentHealth","HitPoints","CurrentHP"}) do
+  local hp=o:GetAttribute(v) or (p and p:GetAttribute(v))
+  if type(hp)=="number" then return hp end
+  local value=o:FindFirstChild(v) or (p and p:FindFirstChild(v))
+  if value and (value:IsA("NumberValue") or value:IsA("IntValue")) then return value.Value end
+ end
 end
 local function chop()
  if state.survival.busy or state.navBusy or pending.consume then return false end
@@ -670,7 +702,7 @@ local function chop()
  treeInfo.axe=n or "none";treeInfo.equipped=equipped==true
  if not axe then chopStatus="топор не найден";return false end
  if not equipped and os.clock()>=nextEquip then
-  nextEquip=os.clock()+4
+  nextEquip=os.clock()+1.5
   local eq=remote("EquipItemHandle")
   if eq and eq:IsA("RemoteEvent") then eq:FireServer("FireAllClients",axe);event("axe_equip",n) end
  end
@@ -679,21 +711,21 @@ local function chop()
  local h=getHandler();treeInfo.handler=handlerTried or (handlerPending and "loading" or "not ready")
  scanTrees()
  local best,dist=nil,math.huge;treeInfo.inRange=0;treeInfo.bigInRange=0
- for o in pairs(trees) do
-  if o.Parent then
-   local p=o:FindFirstChild("Trunk") or o:FindFirstChild("Trunk",true)
-   if p and p:IsA("BasePart") then
-    local d=(p.Position-r.Position).Magnitude
-    local big=contains(o.Name:lower(),"big") or contains(o.Name:lower(),"large") or contains(o.Name:lower(),"giant")
-    if d<=state.cfg.treeRadius then
-     treeInfo.inRange=treeInfo.inRange+1;if big then treeInfo.bigInRange=treeInfo.bigInRange+1 end
-     if d<dist and os.clock()>=(treeCooldown[o] or 0) and (health(o) or 1)>0 then best,dist=o,d end
-    end
+ for o,p in pairs(trees) do
+  if o.Parent and p:IsDescendantOf(o) then
+   local localPos=p.CFrame:PointToObjectSpace(r.Position)
+   local half=p.Size/2
+   local closest=Vector3.new(math.clamp(localPos.X,-half.X,half.X),math.clamp(localPos.Y,-half.Y,half.Y),math.clamp(localPos.Z,-half.Z,half.Z))
+   local d=(localPos-closest).Magnitude
+   local big=state.isBigTree(o,p)
+   if d<=state.cfg.treeRadius then
+    treeInfo.inRange=treeInfo.inRange+1;if big then treeInfo.bigInRange=treeInfo.bigInRange+1 end
+    if d<dist and os.clock()>=(treeCooldown[o] or 0) and (health(o) or 1)>0 then best,dist=o,d end
    end
   end
  end
  if not best then chopStatus="нет доступных деревьев ("..treeInfo.found..")";return false end
- local before=health(best);local name=best.Name;treeInfo.lastTree=name
+ local before=health(best);local name=best.Name;treeInfo.lastTree=name;treeInfo.lastBig=state.isBigTree(best,trees[best]);treeInfo.beforeHP=before
  local mode=h and (failures[best] or 0)<2 and "dynamic" or "compat"
  local id
  if mode=="dynamic" then local ok,v=pcall(h.GetHitRegId);if ok and v~=nil then id=v else mode="compat" end end
@@ -706,8 +738,9 @@ local function chop()
  end)
  treeInfo.lastResult=tostring(result):sub(1,120)
  if not ok then failures[best]=(failures[best] or 0)+1;treeCooldown[best]=os.clock()+4;error("chop "..name.." "..mode..": "..tostring(result)) end
- local deadline=os.clock()+.26;local after=health(best)
+ local deadline=os.clock()+(treeInfo.lastBig and .55 or .26);local after=health(best)
  while state.alive and best:IsDescendantOf(workspace) and (not before or not after or after>=before) and os.clock()<deadline do task.wait(.02);after=health(best) end
+ treeInfo.afterHP=after
  if (after and after<=0) or (not best:IsDescendantOf(workspace) and result==true) then
   counts.treesFelled=counts.treesFelled+1;counts.chopObserved=counts.chopObserved+1;event("tree_felled",name)
  elseif before and after and after<before then
@@ -715,7 +748,7 @@ local function chop()
  else
   counts.chopUnconfirmed=counts.chopUnconfirmed+1
   failures[best]=(failures[best] or 0)+1
-  if failures[best]>=6 then treeCooldown[best]=os.clock()+10;failures[best]=0 end
+  if failures[best]>=3 then treeCooldown[best]=os.clock()+5;failures[best]=0 else treeCooldown[best]=os.clock()+.35 end
   event("chop_unconfirmed",name.." | "..mode.." | "..treeInfo.lastResult)
  end
  return true
@@ -1713,7 +1746,7 @@ end)
 connect(UserInputService.InputEnded,function(i) if i==drag or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil end end)
 local indexQueue=setmetatable({},{__mode="k"})
 connect(workspace.DescendantAdded,function(o) if state.alive then if itemContainer(o) then state.itemFolders[o]=true elseif o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool") then indexQueue[o]=true end end end)
-connect(workspace.DescendantRemoving,function(o) indexQueue[o]=nil;state.itemFolders[o]=nil;if state.cache[o] then state.cache[o]=nil;unmark(o) end end)
+connect(workspace.DescendantRemoving,function(o) indexQueue[o]=nil;state.itemFolders[o]=nil;state.treeParts[o]=nil;if state.cache[o] then state.cache[o]=nil;unmark(o) end end)
 local frames,secs=0,0
 connect(RunService.Heartbeat,function(dt) frames=frames+1;secs=secs+dt;if secs>=1 then state.fps=math.floor(frames/secs+.5);frames,secs=0,0 end end)
 local function loop(name,period,fn)
@@ -1775,7 +1808,7 @@ loop("hud",1,function()
  state.fuelLabel.Text="Топливо собрано: "..(counts.byCategory.Fuel or 0)
  woodLabel.Text="Брёвна: "..counts.woodCollected.." • Деревья: "..counts.treesFelled
  state.furnitureLabel.Text="Мебель собрано: "..counts.furnitureCollected
- treeStatus.Text="Рубка: "..(state.cfg.chop and chopStatus or "выключена")
+ treeStatus.Text="Рубка: "..(state.cfg.chop and (chopStatus.." • больших: "..treeInfo.bigInRange) or "выключена")
  speedLabel.Text=string.format("Пакет: %d • %d мс • цель: %d",metalStats.lastConfirmed,metalStats.lastMs,metalStats.batchSize)
  unloadLabel.Text="Разгрузка: "..unloadStatus
  local e=state.events[#state.events];lastLog.Text=e and (e.kind..": "..e.message):sub(1,60) or "Последнее событие: —"
