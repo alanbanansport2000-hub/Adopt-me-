@@ -19,17 +19,20 @@ local function button(parent,x,y,w,label)
     make("UICorner",b,{CornerRadius=UDim.new(0,10)})
     return b
 end
-local hide=button(panel,0,0,166,"Свернуть   −")
+local hide=button(panel,0,0,166,"EW 2.1   •   Свернуть")
 local exit=button(panel,172,0,40,"×")
 local light=button(panel,0,45,212,"Ночь   •   выкл")
 local aim=button(panel,0,90,212,"Прицел   •   выкл")
 local view=button(panel,0,135,212,"Обзор   •   авто")
 local pin=button(panel,0,180,212,"Поставить метку")
-local mini=button(gui,0,0,80,"Меню")
+local mini=button(gui,0,0,106,"Меню  2.1")
 mini.Position=UDim2.new(0.035,0,0.44,-20)
 mini.Visible=false
 hide.Activated:Connect(function() panel.Visible=false mini.Visible=true end)
 mini.Activated:Connect(function() mini.Visible=false panel.Visible=true end)
+hide.BackgroundColor3=Color3.fromRGB(40,86,197)
+mini.BackgroundColor3=hide.BackgroundColor3
+exit.BackgroundColor3=Color3.fromRGB(160,45,60)
 local dot=make("Frame",gui,{Size=UDim2.fromOffset(5,5),Position=UDim2.fromScale(0.5,0.5),AnchorPoint=Vector2.new(0.5,0.5),BackgroundColor3=Color3.fromRGB(111,255,206),BorderSizePixel=0,Visible=false})
 make("UICorner",dot,{CornerRadius=UDim.new(1,0)})
 make("UIStroke",dot,{Thickness=1.5,Color=Color3.new(0,0,0)})
@@ -92,6 +95,9 @@ fps.Activated:Connect(function()
         end
     end)
 end)
+local banner=make("TextLabel",gui,{Position=UDim2.new(.5,-130,.18,0),Size=UDim2.fromOffset(260,40),BackgroundColor3=teal,TextColor3=white,TextSize=16,Font=Enum.Font.GothamBold,Text="EASTWICH 2.1   •   Загружено"})
+make("UICorner",banner,{CornerRadius=UDim.new(0,10)})
+task.delay(3,function() if banner.Parent then banner:Destroy() end end)
 local effect=make("ColorCorrectionEffect",game:GetService("Lighting"),{Name="EastwichLight",Enabled=false,Brightness=0.14,Contrast=-0.12})
 light.Activated:Connect(function()
     effect.Enabled=not effect.Enabled
